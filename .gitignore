@@ -1,0 +1,37 @@
+# Build & local outputs
+build/
+out/
+work/
+ref/
+gen/
+third_party/
+jit/target/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/app/src/main/assets/aot/
+android/local.properties
+
+# Binaries, game data, keys
+*.apk
+*.aab
+*.so
+*.so.*
+*.dll
+*.exe
+*.a
+*.o
+*.pak
+*.ucas
+*.utoc
+*.bank
+*.bk2
+*.mov
+*.bin
+*.keystore
+*.jks
+*.p12
+*.ppm
+*.log
+*.zip
