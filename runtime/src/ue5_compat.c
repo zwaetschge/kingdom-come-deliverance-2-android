@@ -2426,26 +2426,32 @@ static void k32_CompareFileTime_(CPU *c)
 }
 static void k32_GetUserPreferredUILanguages_(CPU *c)
 {
-    /* Double-null terminated "en-US\0\0" */
-    static const uint16_t lang[] = { 'e','n','-','U','S',0,0 };
+    /* Double-null terminated "<bcp47>\0\0" */
+    const char *bcp = w64_active_locale()->bcp47;
+    uint16_t lang[16];
+    int n = utf8_to_w16(bcp, lang, 15);
+    lang[n] = 0;
+    uint32_t need = (uint32_t)(n + 1);
     if (A(1)) wr32(A(1), 1);
     uint32_t cap = A(3) ? rd32(A(3)) : 0;
-    if (A(3)) wr32(A(3), 7);
-    if (A(2) && cap >= 7) memcpy(AP(2), lang, sizeof lang);
+    if (A(3)) wr32(A(3), need);
+    if (A(2) && cap >= need) memcpy(AP(2), lang, (size_t)need * sizeof(uint16_t));
     RET(1);
 }
 static void k32_LCIDToLocaleName_(CPU *c)
 {
-    static const uint16_t en[] = { 'e','n','-','U','S',0 };
-    if (A(1) && AU(2) >= 6) memcpy(AP(1), en, sizeof en);
-    RET(6);
+    const char *bcp = w64_active_locale()->bcp47;
+    int need = utf8_to_w16(bcp, NULL, 0);
+    if (A(1) && (int)AU(2) >= need) utf8_to_w16(bcp, (uint16_t *)AP(1), (int)AU(2));
+    RET((uint32_t)need);
 }
-static void k32_LocaleNameToLCID_(CPU *c) { RET(0x0409); }
+static void k32_LocaleNameToLCID_(CPU *c) { RET(w64_active_locale()->lcid); }
 static void k32_ResolveLocaleName_(CPU *c)
 {
-    static const uint16_t en[] = { 'e','n','-','U','S',0 };
-    if (A(1) && AU(2) >= 6) memcpy(AP(1), en, sizeof en);
-    RET(6);
+    const char *bcp = w64_active_locale()->bcp47;
+    int need = utf8_to_w16(bcp, NULL, 0);
+    if (A(1) && (int)AU(2) >= need) utf8_to_w16(bcp, (uint16_t *)AP(1), (int)AU(2));
+    RET((uint32_t)need);
 }
 static void k32_GetUserGeoID_(CPU *c) { RET(244 /* US */); }
 static void k32_GetGeoInfoW_(CPU *c)

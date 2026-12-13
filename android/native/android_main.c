@@ -391,6 +391,9 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
                  : (ram_mb >= 10000) ? (spec >= 2 ? 1536 : 1024)
                  : 512;
 
+    char text_lang[64] = "english";
+    w64_kcd2_seed_language(w64_gamedir, userdir, text_lang, sizeof text_lang);
+
     snprintf(p, sizeof p, "%s/user.cfg", dir);
     FILE *f = fopen(p, "w");
     if (f) {

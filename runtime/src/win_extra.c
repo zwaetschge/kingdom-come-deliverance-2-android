@@ -780,8 +780,15 @@ static void GetVersionExW_(CPU *c)
     memcpy(v + 4, &maj, 4); memcpy(v + 8, &min, 4); memcpy(v + 12, &build, 4); memcpy(v + 16, &plat, 4);
     RET(1);
 }
-static void GetUserDefaultLocaleName_(CPU *c) { if (AI(1) < 6) RET(0); utf8_to_w16("en-US", (uint16_t *)AP(0), AI(1)); RET(6); }
-static void GetThreadLocale_(CPU *c) { RET(0x409); }
+static void GetUserDefaultLocaleName_(CPU *c)
+{
+    const char *bcp = w64_active_locale()->bcp47;
+    int need = utf8_to_w16(bcp, NULL, 0);
+    if (!A(0) || AI(1) < need) RET(0);
+    utf8_to_w16(bcp, (uint16_t *)AP(0), AI(1));
+    RET((uint32_t)need);
+}
+static void GetThreadLocale_(CPU *c) { RET(w64_active_locale()->lcid); }
 static void GetDynamicTimeZoneInformation_(CPU *c) { memset(AP(0), 0, 432); RET(0); }
 static void GetLocalTime_(CPU *c)
 {

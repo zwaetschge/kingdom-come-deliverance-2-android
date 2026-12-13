@@ -124,6 +124,23 @@ char  *w16_to_utf8(const uint16_t *s, int len);               /* malloc'd; len<0
 int    utf8_to_w16(const char *s, uint16_t *out, int cap);    /* returns units written incl. NUL */
 uint16_t *utf8_to_w16_dup(const char *s);
 
+/* ---- locale (W64_LANG / W64_LOCALE forwarded from Android Locale.getDefault()) ---- */
+typedef struct {
+    const char *iso;         /* "de", "en", "fr", ... */
+    const char *bcp47;       /* "de-DE", "en-US", ... */
+    const char *country;     /* "DE", "US", ... */
+    const char *eng_name;    /* "German", "English", ... */
+    const char *full_name;   /* "German (Germany)", "English (United States)", ... */
+    const char *abbr;        /* "DEU", "ENU", ... */
+    const char *kcd2_name;   /* "german", "english", "chineses", "chineset", ... */
+    const char *steam_name;  /* "german", "english", "schinese", "tchinese", ... */
+    uint32_t    lcid;        /* 0x0407, 0x0409, ... */
+    const char *lcid_hex;    /* "0407", "0409", ... */
+    const char *klid;        /* "00000407", "00000409", ... */
+} w64_locale_t;
+const w64_locale_t *w64_active_locale(void);
+void w64_kcd2_seed_language(const char *gamedir, const char *userdir, char *out_lang, size_t cap);
+
 /* ---- paths ---- */
 extern char w64_gamedir[1024];       /* host directory holding resources.gpak */
 extern char w64_userdir[1024];       /* host directory for saves/config (C:\ maps here) */

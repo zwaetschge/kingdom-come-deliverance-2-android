@@ -522,15 +522,63 @@ static void WideCharToMultiByte_(CPU *c)
 }
 
 /* ------------------------------------------------------------------ locale */
+static const w64_locale_t g_locales[] = {
+    { "en", "en-US", "US", "English",               "English (United States)", "ENU", "english",    "english",    0x0409, "0409", "00000409" },
+    { "de", "de-DE", "DE", "German",                "German (Germany)",        "DEU", "german",     "german",     0x0407, "0407", "00000407" },
+    { "fr", "fr-FR", "FR", "French",                "French (France)",         "FRA", "french",     "french",     0x040C, "040C", "0000040C" },
+    { "es", "es-ES", "ES", "Spanish",               "Spanish (Spain)",         "ESN", "spanish",    "spanish",    0x0C0A, "0C0A", "00000C0A" },
+    { "it", "it-IT", "IT", "Italian",               "Italian (Italy)",         "ITA", "italian",    "italian",    0x0410, "0410", "00000410" },
+    { "cs", "cs-CZ", "CZ", "Czech",                 "Czech (Czech Republic)",  "CSY", "czech",      "czech",      0x0405, "0405", "00000405" },
+    { "pl", "pl-PL", "PL", "Polish",                "Polish (Poland)",         "PLK", "polish",     "polish",     0x0415, "0415", "00000415" },
+    { "pt", "pt-PT", "PT", "Portuguese",            "Portuguese (Portugal)",   "PTG", "portuguese", "portuguese", 0x0816, "0816", "00000816" },
+    { "ru", "ru-RU", "RU", "Russian",               "Russian (Russia)",        "RUS", "russian",    "russian",    0x0419, "0419", "00000419" },
+    { "ja", "ja-JP", "JP", "Japanese",              "Japanese (Japan)",        "JPN", "japanese",   "japanese",   0x0411, "0411", "00000411" },
+    { "ko", "ko-KR", "KR", "Korean",                "Korean (Korea)",          "KOR", "korean",     "korean",     0x0412, "0412", "00000412" },
+    { "zh-tw", "zh-TW", "TW", "Chinese (Traditional)", "Chinese (Taiwan)",     "CHT", "chineset",   "tchinese",   0x0404, "0404", "00000404" },
+    { "zh", "zh-CN", "CN", "Chinese (Simplified)",  "Chinese (China)",         "CHS", "chineses",   "schinese",   0x0804, "0804", "00000804" },
+    { "tr", "tr-TR", "TR", "Turkish",               "Turkish (Turkey)",        "TRK", "turkish",    "turkish",    0x041F, "041F", "0000041F" },
+    { "uk", "uk-UA", "UA", "Ukrainian",             "Ukrainian (Ukraine)",     "UKR", "ukrainian",  "ukrainian",  0x0422, "0422", "00000422" },
+    { "vi", "vi-VN", "VN", "Vietnamese",            "Vietnamese (Vietnam)",    "VIT", "vietnamese", "vietnamese", 0x042A, "042A", "0000042A" },
+};
+
+const w64_locale_t *w64_active_locale(void)
+{
+    const char *raw = getenv("W64_LOCALE");
+    if (!raw || !*raw) raw = getenv("W64_LANG");
+    if (!raw || !*raw) return &g_locales[0];
+    char norm[32];
+    size_t i = 0;
+    for (; raw[i] && i + 1 < sizeof norm; i++) {
+        char ch = raw[i];
+        if (ch == '_') ch = '-';
+        norm[i] = (char)tolower((unsigned char)ch);
+    }
+    norm[i] = 0;
+    if (!strncmp(norm, "zh", 2)) {
+        if (strstr(norm, "tw") || strstr(norm, "hk") || strstr(norm, "mo") || strstr(norm, "hant"))
+            return &g_locales[11]; /* zh-TW */
+        return &g_locales[12];     /* zh-CN */
+    }
+    for (size_t k = 0; k < sizeof(g_locales) / sizeof(g_locales[0]); k++) {
+        if (!strcmp(norm, g_locales[k].iso) || !strcmp(norm, g_locales[k].kcd2_name))
+            return &g_locales[k];
+    }
+    for (size_t k = 0; k < sizeof(g_locales) / sizeof(g_locales[0]); k++) {
+        size_t l = strlen(g_locales[k].iso);
+        if (l == 2 && !strncmp(norm, g_locales[k].iso, 2) && (norm[2] == 0 || norm[2] == '-'))
+            return &g_locales[k];
+    }
+    return &g_locales[0];
+}
+
 static const char *locale_str(uint32_t type)
 {
-    const char *lang = getenv("W64_LANG");      /* "en", "de", ... */
-    if (!lang) lang = "en";
+    const w64_locale_t *loc = w64_active_locale();
     switch (type & 0xFFFF) {
-    case 0x0001: return "0409";                 /* LOCALE_ILANGUAGE */
-    case 0x0002: return "English (United States)";
-    case 0x0003: return "ENU";
-    case 0x0007: return "United States";
+    case 0x0001: return loc->lcid_hex;          /* LOCALE_ILANGUAGE */
+    case 0x0002: return loc->full_name;
+    case 0x0003: return loc->abbr;
+    case 0x0007: return loc->country;
     case 0x000B: return "437";                  /* IDEFAULTCODEPAGE */
     case 0x000C: return ",";                    /* SLIST */
     case 0x000E: return ".";                    /* SDECIMAL */
@@ -547,11 +595,11 @@ static const char *locale_str(uint32_t type)
     case 0x0020: return "dddd, MMMM d, yyyy";
     case 0x0028: return "AM";
     case 0x0029: return "PM";
-    case 0x0059: return lang;                   /* SISO639LANGNAME */
-    case 0x005A: return "US";                   /* SISO3166CTRYNAME */
-    case 0x005C: return "en-US";                /* SNAME */
-    case 0x1001: return "English";
-    case 0x1002: return "United States";
+    case 0x0059: return loc->iso;               /* SISO639LANGNAME */
+    case 0x005A: return loc->country;           /* SISO3166CTRYNAME */
+    case 0x005C: return loc->bcp47;             /* SNAME */
+    case 0x1001: return loc->eng_name;          /* LOCALE_SENGLANGUAGE */
+    case 0x1002: return loc->country;
     case 0x1004: return "1252";                 /* IDEFAULTANSICODEPAGE */
     case 0x1009: return "1";
     case 0x1014: return ".";
@@ -576,7 +624,7 @@ static int locale_out(uint32_t type, uint64_t buf, int32_t cap, int wide)
 static void GetLocaleInfoW_(CPU *c) { RET(locale_out(AU(1), A(2), AI(3), 1)); }
 static void GetLocaleInfoA_(CPU *c) { RET(locale_out(AU(1), A(2), AI(3), 0)); }
 static void GetLocaleInfoEx_(CPU *c) { RET(locale_out(AU(1), A(2), AI(3), 1)); }
-static void GetUserDefaultLCID_(CPU *c) { RET(0x409); }
+static void GetUserDefaultLCID_(CPU *c) { RET(w64_active_locale()->lcid); }
 static void IsValidLocale_(CPU *c) { RET(1); }
 static void EnumSystemLocalesW_(CPU *c) { RET(1); }
 

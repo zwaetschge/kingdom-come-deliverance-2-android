@@ -974,11 +974,161 @@ static void ws2_inet_ntoa_(CPU *c)
 static void ws2_getnameinfo_(CPU *c) { RET(11001); /* WSAHOST_NOT_FOUND */ }
 static void k32_CreateIoCompletionPort_(CPU *c) { w64_set_last_error(50); RET(0); }
 
+static void kcd2_mkdirs(const char *path)
+{
+    char buf[1400];
+    snprintf(buf, sizeof buf, "%s", path);
+    for (char *p = buf + 1; *p; p++) {
+        if (*p == '/') { *p = '\0'; mkdir(buf, 0777); *p = '/'; }
+    }
+    mkdir(buf, 0777);
+}
+
+static int kcd2_has_text_pak(const char *gamedir, const char *lang)
+{
+    char locdir[1400], want[96];
+    snprintf(locdir, sizeof locdir, "%s/Localization", gamedir);
+    snprintf(want, sizeof want, "%s_xml.pak", lang);
+    DIR *dp = opendir(locdir);
+    if (!dp) return 0;
+    int found = 0;
+    struct dirent *de;
+    while ((de = readdir(dp)) != NULL) {
+        if (strcasecmp(de->d_name, want) == 0) { found = 1; break; }
+    }
+    closedir(dp);
+    return found;
+}
+
+static int kcd2_extract_attr_lang(const char *xml, char *dst, size_t cap)
+{
+    const char *p = strstr(xml, "name=\"g_language\"");
+    if (!p) return 0;
+    const char *end = strchr(p, '>');
+    const char *v = strstr(p, "value=\"");
+    if (!v || (end && v > end)) return 0;
+    v += 7;
+    const char *ve = strchr(v, '"');
+    if (!ve || ve == v || (end && ve > end)) return 0;
+    size_t len = (size_t)(ve - v);
+    if (len >= cap) len = cap - 1;
+    memcpy(dst, v, len);
+    dst[len] = 0;
+    return 1;
+}
+
+void w64_kcd2_seed_language(const char *gamedir, const char *userdir, char *out_lang, size_t cap)
+{
+    const w64_locale_t *loc = w64_active_locale();
+    const char *target = loc->kcd2_name;
+    if (!kcd2_has_text_pak(gamedir, target)) target = "english";
+
+    const char *sdir = getenv("W64_SAVEDIR");
+    char def_saves[1400];
+    if (!sdir || !*sdir) {
+        snprintf(def_saves, sizeof def_saves, "%s/saves", userdir);
+        sdir = def_saves;
+    }
+
+    char prof_dir[1500], attr_path[1600], tmp_path[1620], marker_path[1500];
+    snprintf(prof_dir, sizeof prof_dir, "%s/kingdomcome2/profiles/default", sdir);
+    snprintf(attr_path, sizeof attr_path, "%s/attributes.xml", prof_dir);
+    snprintf(tmp_path, sizeof tmp_path, "%s/attributes.xml.tmp", prof_dir);
+    snprintf(marker_path, sizeof marker_path, "%s/.lang_seeded", userdir);
+
+    struct stat mst;
+    int already_seeded = (stat(marker_path, &mst) == 0);
+
+    char *buf = NULL;
+    size_t flen = 0;
+    FILE *rf = fopen(attr_path, "rb");
+    if (rf) {
+        if (fseek(rf, 0, SEEK_END) == 0) {
+            long sz = ftell(rf);
+            if (sz > 0 && sz < (256 * 1024)) {
+                rewind(rf);
+                buf = (char *)malloc((size_t)sz + 1);
+                if (buf) {
+                    flen = fread(buf, 1, (size_t)sz, rf);
+                    buf[flen] = 0;
+                }
+            }
+        }
+        fclose(rf);
+    }
+
+    char existing[64] = {0};
+    int has_attr = (buf && kcd2_extract_attr_lang(buf, existing, sizeof existing));
+    int has_any_attr = (buf && strstr(buf, "<Attr ") != NULL);
+
+    if (already_seeded && (has_attr || has_any_attr)) {
+        snprintf(out_lang, cap, "%s", has_attr ? existing : "english");
+        w64_log("[locale] system=%s (%s) -> keeping profile text=%s", loc->bcp47, loc->eng_name, out_lang);
+        free(buf);
+        return;
+    }
+
+    kcd2_mkdirs(prof_dir);
+    FILE *wf = fopen(tmp_path, "wb");
+    if (wf) {
+        if (!buf || !strstr(buf, "<Attributes")) {
+            fprintf(wf,
+                "<?xml version=\"1.0\" encoding=\"us-ascii\"?>\n"
+                "<Attributes Version=\"31\">\n"
+                " <Attr name=\"g_language\" value=\"%s\"/>\n"
+                "</Attributes>\n", target);
+        } else if (has_attr) {
+            const char *np = strstr(buf, "name=\"g_language\"");
+            const char *vp = np ? strstr(np, "value=\"") : NULL;
+            const char *ve = vp ? strchr(vp + 7, '"') : NULL;
+            if (vp && ve) {
+                fwrite(buf, 1, (size_t)((vp + 7) - buf), wf);
+                fputs(target, wf);
+                fwrite(ve, 1, flen - (size_t)(ve - buf), wf);
+            } else {
+                fwrite(buf, 1, flen, wf);
+            }
+        } else {
+            const char *close_tag = strstr(buf, "</Attributes>");
+            if (close_tag) {
+                fwrite(buf, 1, (size_t)(close_tag - buf), wf);
+                fprintf(wf, " <Attr name=\"g_language\" value=\"%s\"/>\n", target);
+                fwrite(close_tag, 1, flen - (size_t)(close_tag - buf), wf);
+            } else {
+                const char *open_tag = strstr(buf, "<Attributes");
+                const char *self_end = open_tag ? strstr(open_tag, "/>") : NULL;
+                if (self_end) {
+                    const char *trim = self_end;
+                    while (trim > open_tag && trim[-1] == ' ') trim--;
+                    fwrite(buf, 1, (size_t)(trim - buf), wf);
+                    fprintf(wf, ">\n <Attr name=\"g_language\" value=\"%s\"/>\n</Attributes>", target);
+                    fwrite(self_end + 2, 1, flen - (size_t)((self_end + 2) - buf), wf);
+                } else {
+                    fprintf(wf,
+                        "<?xml version=\"1.0\" encoding=\"us-ascii\"?>\n"
+                        "<Attributes Version=\"31\">\n"
+                        " <Attr name=\"g_language\" value=\"%s\"/>\n"
+                        "</Attributes>\n", target);
+                }
+            }
+        }
+        fclose(wf);
+        rename(tmp_path, attr_path);
+    }
+
+    FILE *mf = fopen(marker_path, "wb");
+    if (mf) { fprintf(mf, "%s\n", target); fclose(mf); }
+    free(buf);
+
+    snprintf(out_lang, cap, "%s", target);
+    w64_log("[locale] system=%s (%s) -> seeded kcd2 text=%s", loc->bcp47, loc->eng_name, out_lang);
+}
+
 static void u32_GetKeyboardLayoutNameA_(CPU *c)
 {
     char *dst = (char *)AP(0);
     if (!dst) RET(0);
-    strcpy(dst, "00000409");
+    strcpy(dst, w64_active_locale()->klid);
     RET(1);
 }
 static void k32_GetComputerNameExA_(CPU *c)

@@ -299,6 +299,10 @@ static void m_acosf_(CPU *c) { RETF(acosf(AF(0))); }
 static void m_atanf_(CPU *c) { RETF(atanf(AF(0))); }
 static void m_atan2f_(CPU *c) { RETF(atan2f(AF(0), AF(1))); }
 static void m_expf_(CPU *c) { RETF(expf(AF(0))); }
+static void m_erff_(CPU *c) { RETF(erff(AF(0))); }
+static void m_erf_(CPU *c) { RETD(erf(AD(0))); }
+static void m_erfcf_(CPU *c) { RETF(erfcf(AF(0))); }
+static void m_erfc_(CPU *c) { RETD(erfc(AD(0))); }
 static void m_logf_(CPU *c) { RETF(logf(AF(0))); }
 static void m_log10f_(CPU *c) { RETF(log10f(AF(0))); }
 static void m_powf_(CPU *c) { RETF(powf(AF(0), AF(1))); }
@@ -871,6 +875,10 @@ static const w64_export_t ucrt_exports[] = {
     { "api-ms-win-crt-math-l1-1-0.dll", "atanf", m_atanf_ },
     { "api-ms-win-crt-math-l1-1-0.dll", "atan2f", m_atan2f_ },
     { "api-ms-win-crt-math-l1-1-0.dll", "expf", m_expf_ },
+    { "api-ms-win-crt-math-l1-1-0.dll", "erff", m_erff_ },
+    { "api-ms-win-crt-math-l1-1-0.dll", "erf", m_erf_ },
+    { "api-ms-win-crt-math-l1-1-0.dll", "erfcf", m_erfcf_ },
+    { "api-ms-win-crt-math-l1-1-0.dll", "erfc", m_erfc_ },
     { "api-ms-win-crt-math-l1-1-0.dll", "logf", m_logf_ },
     { "api-ms-win-crt-math-l1-1-0.dll", "log10f", m_log10f_ },
     { "api-ms-win-crt-math-l1-1-0.dll", "powf", m_powf_ },

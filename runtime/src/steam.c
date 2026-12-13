@@ -252,7 +252,7 @@ static void method(CPU *c)
     } else if (!strncmp(ifn, "SteamUtils", 10)) {
         if (k == 2) r = 1;
         else if (k == 3) r = (uint64_t)time(NULL);
-        else if (k == 4) r = (uintptr_t)"US";
+        else if (k == 4) r = (uintptr_t)w64_active_locale()->country;
         else if (k == 7) r = 255;
         else if (k == 8) r = 1771300;                         /* Kingdom Come: Deliverance II Steam AppID */
         else if (k == 10) { /* IsAPICallCompleted(hSteamAPICall, pbFailed) */
@@ -265,35 +265,13 @@ static void method(CPU *c)
             r = (A(2) && apicall_fill_result(A(1), AP(2), AU(3))) ? 1 : 0;
         }
         else if (k == 21) {
-            static char s_lang[32];
-            if (!s_lang[0]) {
-                const char *cands[] = { "english", "german", "french", "spanish", "czech", "japanese", NULL };
-                snprintf(s_lang, sizeof s_lang, "english");
-                for (int li = 0; cands[li]; li++) {
-                    char lp[1280];
-                    snprintf(lp, sizeof lp, "%s/Localization/%s-part0.pak", w64_gamedir, cands[li]);
-                    struct stat st;
-                    if (stat(lp, &st) == 0) { snprintf(s_lang, sizeof s_lang, "%s", cands[li]); break; }
-                }
-            }
-            r = (uintptr_t)s_lang;
+            r = (uintptr_t)w64_active_locale()->steam_name;
         }
         else if (k == 34) r = 1; /* IsSteamRunningOnSteamDeck -> enables CryEngine handheld/XInput pad path */
     } else if (!strncmp(ifn, "STEAMAPPS_INTERFACE_VERSION", 27) || !strncmp(ifn, "SteamApps", 9)) {
-        static char s_app_lang[32];
-        if (!s_app_lang[0]) {
-            const char *cands[] = { "english", "german", "french", "spanish", "czech", "japanese", NULL };
-            snprintf(s_app_lang, sizeof s_app_lang, "english");
-            for (int li = 0; cands[li]; li++) {
-                char lp[1280];
-                snprintf(lp, sizeof lp, "%s/Localization/%s-part0.pak", w64_gamedir, cands[li]);
-                struct stat st;
-                if (stat(lp, &st) == 0) { snprintf(s_app_lang, sizeof s_app_lang, "%s", cands[li]); break; }
-            }
-        }
         if (k == 0 || k == 6 || k == 7) r = 1;                /* BIsSubscribed, BIsSubscribedApp, BIsDlcInstalled */
-        else if (k == 4) r = (uintptr_t)s_app_lang;
-        else if (k == 5) r = (uintptr_t)"english,german,french,spanish,czech,japanese";
+        else if (k == 4) r = (uintptr_t)w64_active_locale()->steam_name;
+        else if (k == 5) r = (uintptr_t)"english,german,french,spanish,czech,japanese,italian,polish,portuguese,russian,korean,schinese,tchinese,turkish,ukrainian,vietnamese";
         else if (k == 15) r = 0;
         else if (k == 19) r = 1;
         else if (k == 20) sret = 1;

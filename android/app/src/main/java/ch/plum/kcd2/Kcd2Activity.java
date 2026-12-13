@@ -21,6 +21,7 @@ import org.libsdl.app.SDLActivity;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.Locale;
 
 /**
  * Runs Kingdom Come: Deliverance II (CryEngine, Win64, Direct3D 12):
@@ -120,6 +121,21 @@ public class Kcd2Activity extends SDLActivity implements SensorEventListener {
 
         File savesDir = Launcher.savesDir(this);
         nativeSetenv("W64_SAVEDIR", savesDir.getAbsolutePath());
+
+        Locale sysLoc = Locale.getDefault();
+        String langCode = (sysLoc != null && sysLoc.getLanguage() != null)
+                ? sysLoc.getLanguage().toLowerCase(Locale.ROOT) : "en";
+        String ctryCode = (sysLoc != null && sysLoc.getCountry() != null)
+                ? sysLoc.getCountry().toUpperCase(Locale.ROOT) : "";
+        String bcp47 = ctryCode.isEmpty() ? langCode : (langCode + "-" + ctryCode);
+        if ("zh".equals(langCode)) {
+            String script = (Build.VERSION.SDK_INT >= 21 && sysLoc != null) ? sysLoc.getScript() : "";
+            boolean trad = "TW".equals(ctryCode) || "HK".equals(ctryCode) || "MO".equals(ctryCode)
+                    || "Hant".equalsIgnoreCase(script);
+            bcp47 = trad ? "zh-TW" : "zh-CN";
+        }
+        nativeSetenv("W64_LANG", langCode);
+        nativeSetenv("W64_LOCALE", bcp47);
 
         CustomDriverManager drvMgr = new CustomDriverManager(this, prefs);
         String drvMode = drvMgr.getMode();

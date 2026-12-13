@@ -112,6 +112,10 @@ int main(int argc, char **argv)
     if (getenv("W64_TRACE")) w64_trace = atoi(getenv("W64_TRACE"));
     if (chdir(w64_gamedir)) {}
     w64_log("[host] Kingdom Come: Deliverance II game=%s user=%s", w64_gamedir, w64_userdir);
+    if (getenv("W64_LANG") || getenv("W64_LOCALE")) {
+        char lang[64] = "english";
+        w64_kcd2_seed_language(w64_gamedir, w64_userdir, lang, sizeof lang);
+    }
 
     static uint8_t altstack[1 << 16];
     stack_t ss = { .ss_sp = altstack, .ss_size = sizeof altstack };

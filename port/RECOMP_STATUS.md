@@ -1,6 +1,6 @@
 # Kingdom Come: Deliverance II — Android Port Status & Hardware Verification
 
-**Version:** `0.1.0-lazy` (`versionCode = 12`)  
+**Version:** `0.1.1-lazy` (`versionCode = 14`)  
 **Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v1` · **Steam AppID:** `1771300`  
 **Target:** Android `arm64-v8a` (API 29–35, 16-KiB ELF page aligned, ARMv8.0-A baseline)  
 **Verified Release APK SHA-256:** `56fa633c64df4a98b5ea840ac87b8f8897a896013e5b04db8ddab4431ee936b8` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols, `0` LRCPC2)
@@ -10,7 +10,7 @@
 ## 1. Real Android Hardware Verification (AYN Odin 3)
 
 **Device:** AYN Odin 3 (Qualcomm Snapdragon 8 Elite / Adreno 830, 24 GB RAM, 1920×1080 display, Android 15, built-in Xbox Wireless Controller, microSD game storage).  
-**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.1.0.apk` (`versionCode=12`, verified byte-for-byte SHA-256 `56fa633c64df4a98b5ea840ac87b8f8897a896013e5b04db8ddab4431ee936b8`).  
+**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.1.1.apk` (`versionCode=14`, verified byte-for-byte SHA-256 `c4f58c200d1136567b0dd7c77bf54c94c1bf9b0c447d8c36801bb911636d878f`; extends `v0.1.0-lazy` `vc=12` Siege of Suchdol verification with Trosecko open-world & German text/UI verification).  
 **Vulkan Driver:** `DD-Turnip-Emu v1.5.0 [auto]` (downloaded 1-tap inside the launcher from `Droid-Deck/Drivers`, SHA-256 verified, loaded via `libadrenotools` → `Turnip Adreno (TM) 830`, Vulkan `1.4.370`, D3D `12_1` / SM `6.2`, 17,322 MB reported VRAM).  
 **Settings:** `720p (1280×720)`, `Low` preset, `30 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
 
@@ -43,7 +43,9 @@
 
 ---
 
-## 3. Key Technical Fixes Built into v0.1.0
+## 3. Key Technical Fixes Built into v0.1.0 / v0.1.1
+
+0. **Automatic System-Language Text Localization & Scaleform Font Fix (`v0.1.1`, `Kcd2Activity.java`, `k32_misc.c`, `win_extra.c`, `ue5_compat.c`, `kcd2_compat.c`, `steam.c`, `ucrt.c`):** Forwards Android `Locale.getDefault()` (`W64_LANG`/`W64_LOCALE`) into Win32 & Steam locale APIs and seeds `<Attr name="g_language" value="..."/>` once into `profiles/default/attributes.xml` (never in `user.cfg`, so Scaleform `GfxLoader` loads `Libs/UI/gfxfontlib_glyphs.gfx` cleanly on profile login). Preserves any subsequent manual in-game Settings changes. Also implements `api-ms-win-crt-math-l1-1-0.dll!erff`/`erf`/`erfcf`/`erfc`. Verified on Odin 3 (`de-CH` → German Main Menu, German loading screen with Umlauts, and live 3D Trosecko open-world dialogue `Zustimmen`/`Widersprechen`, zero tofu boxes).
 
 1. **CryEngine `_endthreadex` / `DuplicateHandle(-2)` Level-Load Deadlock Fix (`runtime/src/kcd2_compat.c`, `runtime/src/k32_sync.c`):** Routed `crt_endthreadex_` through `KERNEL32.dll!ExitThread` (instead of raw `pthread_exit`) and shared `t_thr->obj` in `DuplicateHandle(GetCurrentThread())`, unblocking `CThread::JoinThread()` in `C_XGenAIModule` / `C_TileCacheUpdateThread` during `kutnohorsko` load.
 2. **ARM64 Unaligned `SRWLOCK` `SIGBUS` Fix (`runtime/src/k32_sync.c`):** Guarded 64-bit guest atomic loads/stores/CAS (`cs_lock_of`, `srw_of`, `cond_of`, `InitOnce*`) against 4-byte-aligned CryEngine structs that trigger ARM64 `LDAR`/`STLR` alignment faults (`sig=7`).
@@ -56,8 +58,7 @@
 
 ---
 
-## 4. Known Limitations (v0.1.0)
+## 4. Known Limitations (v0.1.1)
 
-- **RAM Requirement:** Open-world Kutná Hora / Suchdol peaks at ~10 GiB PSS/RSS; devices with 8 GB RAM are currently insufficient (`lmkd`).
-- **First-Launch Warm-Up:** On Clean-Room Lazy JIT, the very first `kutnohorsko` load compiles ~16,000 Vulkan PSOs and ARM64 JIT functions (~3–4 minutes once); caches persist across subsequent launches. Building a local Self-Build AOT APK via `./build.sh --aot` eliminates JIT warm-up overhead and improves CPU frametimes.
-- **Minor Non-Fatal Stub:** One optional math import (`api-ms-win-crt-math-l1-1-0.dll!erff`) was logged once in-game without visible impact; will be wired in v0.1.1.
+- **RAM Requirement:** Open-world Kutná Hora / Suchdol / Trosecko peaks at ~10 GiB PSS/RSS; devices with 8 GB RAM are currently insufficient (`lmkd`).
+- **First-Launch Warm-Up:** On Clean-Room Lazy JIT, the very first region load compiles ~16,000 Vulkan PSOs and ARM64 JIT functions (~1–3 minutes once); caches persist across subsequent launches. Building a local Self-Build AOT APK via `./build.sh --aot` eliminates JIT warm-up overhead and improves CPU frametimes.
