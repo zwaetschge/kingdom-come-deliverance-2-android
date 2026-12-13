@@ -1,16 +1,16 @@
 # Kingdom Come: Deliverance II — Android Port Status & Hardware Verification
 
-**Version:** `0.3.0-lazy` (`versionCode = 27`)  
+**Version:** `0.3.1-lazy` (`versionCode = 30`)  
 **Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v6` · **Steam AppID:** `1771300`  
 **Target:** Android `arm64-v8a` (API 29–35, 16-KiB ELF page aligned, ARMv8.0-A baseline)  
-**Verified Release APK SHA-256:** `c384886c3284d484f4a5da0784030eec6ddef84ca6eca8c4c610687004e95eb7` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
+**Verified Release APK SHA-256:** `dbe8755490f8b0a5e93c44aa46e5e6c68c78a01525ea6420f342338f7e711ca2` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
 
 ---
 
 ## 1. Real Android Hardware Verification (AYN Odin 3)
 
 **Device:** AYN Odin 3 (Qualcomm Snapdragon 8 Elite / Adreno 830, 24 GB RAM, 1920×1080 display, Android 15, built-in Xbox Wireless Controller, microSD game storage).  
-**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.3.0.apk` (`versionCode=27`, SHA-256 `c384886c3284d484f4a5da0784030eec6ddef84ca6eca8c4c610687004e95eb7`; extends `v0.1.x`–`v0.2.0` verification with `kcd2jit-v6` EH ARM64 Dynarec + Zero-Spill Win64 Direct Native Wrappers, real AMD FidelityFX FSR 3.1 upscaling, and `autoexec.cfg`/`attributes.xml` GPU optimization).  
+**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.3.1.apk` (`versionCode=30`, SHA-256 `dbe8755490f8b0a5e93c44aa46e5e6c68c78a01525ea6420f342338f7e711ca2`; extends `v0.3.0` with deep mobile tile-GPU relief built on Warhorse's `Battle.cfg [1]` / Xbox Series S CVars, single-cascade 256px sun shadow, `e_Tessellation=0`, `TU_DEBUG=noconform`, and RCAS/reactive-mask compute skip on Low preset).  
 **Vulkan Driver:** `DD-Turnip-Emu v1.5.0 [auto]` (downloaded 1-tap inside the launcher from `Droid-Deck/Drivers`, SHA-256 verified, loaded via `libadrenotools` → `Turnip Adreno (TM) 830`, Vulkan `1.4.370`, D3D `12_1` / SM `6.2`, 17,322 MB reported VRAM).  
 **Settings Tested:** `1080p (1920×1080)` Full HD (`Off`, `FSR 3 Perf 2.0×`, `FSR 3 Ultra 3.0×`), `720p (1280×720)`, `540p (960×540)`, `Low` preset, `60 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
 
@@ -19,7 +19,7 @@
 | Launcher Branding & Localization | **PASS** | Trimmed transparent clickable Plum Productions logo (`1086×933` `drawable-nodpi/plum_productions_logo.png`) rendered at `204 dp` height in landscape split column (`188 dp` portrait banner) — `https://github.com/zwaetschge` clearly legible on Odin 3 screenshot; automatic EN/DE UI, bilingual **Upscaling** toggle (`Off \| FSR 3 Quality/Balanced/Perf/Ultra`), `600p`, SD card auto-detection. |
 | On-Demand `DD-Turnip-Emu` Downloader | **PASS** | 1-tap `DD-Turnip laden` downloaded `DD-Turnip-Emu v1.5.0`, verified `.sha256`, preserved `meta.json`/`NOTICE`/`LICENSES/`, cleared `.vk_boot_pending` on frame 1 `Present()`. |
 | ARM64 Dynarec Coverage & Warm Chaining (`kcd2jit-v6`) | **PASS** | Enabled Register-Pinned ARM64 Dynarec for ALL `has_eh` (~22,000+ C++ RAII) functions + zero-spill Win64 direct wrappers for `vkd3d-proton` COM & Win32/UCRT leaf calls. Live Odin 3 warm `kcd2jit-v6` (`152 MB`): `154,384` cached functions (`89.9%` live Dynarec), **`473,231 / 560,833` (`84.4%`)** direct calls patched into 1-instruction hardware `BL`/`B` branches (**+61% more chained calls vs `v0.2.0`**). |
-| Displayed 3D FPS & Frametimes (`SurfaceFlinger` BLAST, Trosecko Open World — **Full HD `1920×1080` Low, 60 FPS cap**) | **PASS** | **1080p + FSR 3.1 Ultra (3.0×):** **Locked `60.01 FPS`** (`n=125`, **`min=p50=p95=p99=max=16.7 ms`**, 125/125 frames locked; initial steady state `58.15 FPS`, GPU `660–734 MHz`, `battery=42 °C`, `VmRSS=4.76 GiB`). **1080p + FSR 3.1 Perf (2.0×):** **`47.78 FPS`** (`p50=16.7 ms` 60-FPS median, `p95=33.3 ms`, `Main=74.0%`, `RenderThread=59.2%`, `battery=41 °C`). **1080p Native (Off):** **`33.20 FPS`** (`p50=p95=p99=max=33.3 ms`, up from `23.78 FPS`). |
+| Displayed 3D FPS, GPU Load & Frametimes (`SurfaceFlinger` BLAST, Trosecko Open World — **Full HD `1920×1080` Low, 60 FPS cap**) | **PASS** | **1080p + FSR 3.1 Ultra (3.0×):** **Locked `60.02 FPS`** (`n=125`, **`min=p50=p95=p99=max=16.7 ms`**, 125/125 frames locked) at only **`55.9–56.6%` GPU busy** (**down from `95–99.9%` in `v0.3.0`**), `cpu-1-0-0 = 78.7 °C` (`-19.7 °C`), `cpu-1-0-1 = 79.9 °C` (`-25.5 °C`), `gpuss-0 = 80.7 °C` (`-6.9 °C`), `Main = 59.2%`, `VmRSS = 4.60 GiB`. **1080p + FSR 3.1 Perf (2.0×):** **Locked `59.56 FPS`** (`min=p50=p95=p99=16.7 ms`, **+25% vs `v0.3.0` `47.78 FPS`**) at only **`75.0–78.5%` GPU busy**, `cpu-1-0-0 = 80.3 °C`. |
 | Thermal & Idle Spin-Wait Reduction | **PASS** | Main Menu peak CPU dropped **`105.4 °C → 64.1 °C` (`-41.3 °C`)**, `Main` thread `7.6%` CPU, `Network` `0.0%` CPU, `612%/800%` CPU idle. Zero 100%-CPU runaway threads in live 3D gameplay. |
 | Real Interactive 3D In-Game Rendering | **PASS** | Trosecko open-world forest/river/riders + Siege of Suchdol verified visually clean (zero rainbow HDR bloom, zero alpha=0 transparency, crisp German dialogue & subtitles, zero crashes). |
 | Memory (`VmRSS` / `dumpsys meminfo`) | **MEASURED** | Trosecko open world steady-state `VmRSS ~4.6–5.3 GiB`; Kutná Hora / Siege of Suchdol peak `9.90 GiB` PSS (`10.03 GiB` RSS, `SWAP: 0 KB`). Confirms **16–24 GB RAM** recommendation. |
@@ -43,7 +43,11 @@
 
 ---
 
-## 3. Key Technical Fixes Built into v0.1.0 – v0.3.0
+## 3. Key Technical Fixes Built into v0.1.0 – v0.3.1
+
+- **Mobile Tile-GPU Load Reduction (`v0.3.1`, `android/native/android_main.c`):**
+  - Applied Warhorse's official `Battle.cfg [1]` & Xbox Series S geometry/HLOD/shadow CVars alongside mobile Adreno tile-GPU trims: single-cascade 256px sun shadow (`e_GsmLodsNum=1`, `e_GsmSizesWH=20`, `e_GsmCastFromTerrain=0`, `r_ShadowsPCFiltering=0`, `r_ShadowJittering=0`, `r_ShadowCascadesReprojectionWH=1`), `e_Tessellation=0`, `r_RefractionPartialResolveMaxResolveCountWH=2` (reduces mid-pass GMEM resolves), `r_PostProcessHUD3DCache=2`, `r_TexMaxAnisotropy=1`, `ca_ClothBypassSimulation=1`, trimmed SVOGI cone length (`10m`) & reflection voxels (`30`) while preserving warm 1-bounce GI (`e_svoTI_NumberOfBounces=1`) and `r_DeferredShading3PL=3` dialogue lighting, plus `r_SuperResolution_AMD_FSR_ReactiveMask_Mode=0`, `r_SuperResolution_Sharpness=0` on Low preset and `TU_DEBUG=noconform`.
+  - Cut Adreno 830 GPU utilization nearly in half on `1080p + FSR 3 Ultra` (`95–99.9% → 55.9–56.6%` at locked `60.02 FPS`) and boosted `1080p + FSR 3 Perf (2.0×)` from `47.78 FPS` (`99%` GPU) to locked **`59.56 FPS`** (`75.0–78.5%` GPU).
 
 - **EH-Function ARM64 Dynarec + Zero-Spill Win64 Direct Native Wrappers (`v0.3.0`, `kcd2jit-v6`, `jit/src/arm64_dynarec.rs`, `lib.rs`, `cache.rs`, `bin/aot_compile.rs`, `runtime/src/native_call.c`, `k32_sync.c`, `w64_jit.c`):**
   - Enabled Register-Pinned ARM64 Dynarec for ALL `has_eh` (`UNW_FLAG_EHANDLER`/`UNW_FLAG_UHANDLER`) functions (~22,000+ C++ RAII functions including `Main`!) via a 32-byte `EH_DYNAREC_HEADER` C-ABI adapter so `w64_jit_eh_call` enters `dynarec_enter` cleanly — boosting hardware-chained `BL`/`B` calls by **+61%** (`292,617 → 473,231`).

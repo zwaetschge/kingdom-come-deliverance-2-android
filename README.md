@@ -42,7 +42,7 @@ An independent, 100% clean-room Android (`arm64-v8a`) compatibility runtime and 
 
 ## Option 1: Install Prebuilt Clean-Room Lazy-JIT APK (No PC Build Required)
 
-1. Download `KingdomComeDeliverance2-Android-Lazy-0.3.0.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
+1. Download `KingdomComeDeliverance2-Android-Lazy-0.3.1.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
 2. Install the APK on your Android `arm64-v8a` device (Android 10+ / API 29+, **12 GB+ RAM strongly recommended**, 24 GB ideal; ~95 GB free internal or microSD storage).
 3. Open **Kingdom Come: Deliverance II** and supply your own PC installation (~90 GB, containing `Bin/Win64MasterMasterSteamPGO/KingdomCome.exe`, `WHGame.dll`, `Bin/Win64Shared/`, `Engine/`, `Data/`, `Localization/`):
    - **Choose Folder** (Android SAF folder picker),
@@ -77,8 +77,8 @@ cd kingdom-come-deliverance-2-android
 ```
 
 The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
-- `out/KingdomComeDeliverance2-Android-AOT-0.3.0.apk` (private local build — do not redistribute)
-- `out/KingdomComeDeliverance2-Android-Lazy-0.3.0.apk` (clean-room build)
+- `out/KingdomComeDeliverance2-Android-AOT-0.3.1.apk` (private local build — do not redistribute)
+- `out/KingdomComeDeliverance2-Android-Lazy-0.3.1.apk` (clean-room build)
 
 ### Optional AOT Tuning Flags
 - `--caps 0` *(default)*: Baseline ARMv8.0-A compatibility (works on all 64-bit Android devices).
@@ -92,12 +92,12 @@ The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
 - **SoC / GPU:** Qualcomm Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite (Adreno 740 / 750 / 830 with `DD-Turnip-Emu` or System Vulkan).
 - **RAM:** **16–24 GB RAM** recommended (CryEngine's Kutná Hora / Suchdol map + DX12 heaps + JIT cache peaks around ~6–9 GB PSS on mobile). 8 GB devices will likely be terminated by Android's `lmkd` during open-world loading.
 - **Storage:** ~95 GB free space (microSD supported natively via `getExternalFilesDirs`).
-- **Default Mobile Settings & Verified v0.3.0 Full HD Performance (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
+- **Default Mobile Settings & Verified v0.3.1 Full HD Performance & GPU Load (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
   - Default `720p (1280×720)`, `Low`, `30 FPS` cap for broad device compatibility; on Snapdragon 8 Elite handhelds, select **`1080p (1920×1080)` + `FSR 3 Performance (2.0×)` or `FSR 3 Ultra (3.0×)` + `60 FPS`**.
-  - Live 3D open-world Trosecko at **Full HD `1920×1080` Low (warm `kcd2jit-v6`, `60 FPS` cap):**
-    - **1080p + FSR 3.1 Ultra (3.0×):** **Locked `60.01 FPS`** (`min = p50 = p95 = p99 = max = 16.7 ms` across 125/125 frames; `58.15 FPS` initial steady state, GPU `660–734 MHz`, `battery = 42 °C`).
-    - **1080p + FSR 3.1 Performance (2.0×):** **`47.78 FPS`** (`p50 = 16.7 ms` 60-FPS median, `p95 = 33.3 ms`, `battery = 41 °C`).
-    - **1080p Native (Off):** **`33.20 FPS`** (`p50 = p95 = p99 = max = 33.3 ms`, up from `23.78 FPS` before `kcd2jit-v6` + `autoexec.cfg` GPU tuning).
+  - Live 3D open-world Trosecko at **Full HD `1920×1080` Low (warm `kcd2jit-v6`, `60 FPS` cap, `v0.3.1` mobile tile-GPU relief):**
+    - **1080p + FSR 3.1 Ultra (3.0×):** **Locked `60.02 FPS`** (`min = p50 = p95 = p99 = max = 16.7 ms` across 125/125 frames) with **GPU load cut nearly in half (`55.9–56.6%` vs `95–99.9%` in `v0.3.0`)**, `cpu-1-0-0 = 78.7 °C` (`-19.7 °C`), `gpuss-0 = 80.7 °C` (`-6.9 °C`).
+    - **1080p + FSR 3.1 Performance (2.0×):** **Locked `59.56 FPS`** (`min = p50 = p95 = p99 = 16.7 ms`, up from `47.78 FPS`) at only **`75.0–78.5%` GPU busy** (`cpu-1-0-0 = 80.3 °C`).
+    - **1080p Native (Off):** **`33.20 FPS`** (`p50 = p95 = p99 = max = 33.3 ms`, up from `23.78 FPS`).
   - Main Menu CPU peak remains `64.1 °C` (`-41.3 °C` vs `v0.1.1`).
 
 ---

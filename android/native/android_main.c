@@ -424,66 +424,142 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
                 spec, sw, sh, fps > 0 ? fps : 0, tex_pool);
         }
         if (upscaler > 0) {
-            /* Built-in AMD FidelityFX Super Resolution 2.0 (AVFSR_FidelityFX_2_0, precompiled ffx_fsr2_*
-             * shaders in Engine/ShaderCache.pak — zero external DLL required):
-             * 0=Quality (1.5x), 1=Balanced (1.7x), 2=Performance (2.0x), 3=Ultra Performance (3.0x). */
+            /* Official AMD FidelityFX Super Resolution 3.1 (loaded from Bin/Win64Shared/
+             * amd_fidelityfx_loader_dx12.dll + amd_fidelityfx_upscaler_dx12.dll):
+             * 0=Quality (1.5x), 1=Balanced (1.7x), 2=Performance (2.0x), 3=Ultra Performance (3.0x).
+             * On Low preset skip the extra reactive-mask & full-res RCAS sharpening compute passes
+             * to cut mobile Adreno GPU load and thermals significantly. */
             int qm = (upscaler == 1) ? 0 : (upscaler == 2 ? 1 : (upscaler == 3 ? 2 : 3));
             fprintf(f,
                 "r_SuperResolution_Mode = 1\n"
                 "r_SuperResolution_AMD_FSR_QualityMode = %d\n"
-                "r_SuperResolution_AMD_FSR_ReactiveMask_Mode = 1\n"
-                "r_SuperResolution_Sharpness = 0.3\n", qm);
+                "r_SuperResolution_AMD_FSR_ReactiveMask_Mode = %d\n"
+                "r_SuperResolution_Sharpness = %s\n",
+                qm, preset <= 0 ? 0 : 1, preset <= 0 ? "0" : "0.3");
         } else {
             fprintf(f, "r_SuperResolution_Mode = 0\n");
         }
         if (preset <= 0) {
-            /* Performance (Low): official Low 512 sun shadows + trim heavy full-screen passes
-             * (volumetric clouds, SSDO, SSS, bloom/DOF, water reflections, dense forest draw radius).
-             * NOTE: keep SVOTI probe/cone/fog-tex dimensions at CryEngine defaults to avoid HDR NaN bloom. */
+            /* Performance (Low): mobile tile-GPU relief built on Warhorse's official LowSpec +
+             * Battle.cfg [1] + Xbox Series S CVars: single-cascade 256px sun shadow (no terrain
+             * cast, cheaper PCF, cascade reprojection), trimmed SVOGI cones while preserving
+             * warm 1-bounce diffuse & 3PL dialogue fill lighting, disabled tessellation, early
+             * HLOD/LOD switching, reduced GMEM tile resolves, 1x anisotropy, HUD3D caching,
+             * and no extra RCAS/reactive FSR compute passes.
+             * NOTE: keep e_svoVoxelPoolResolution, r_VolumetricFogTex*, e_svoTI_NumberOfBounces=1,
+             * and r_DeferredShading3PL=3 at safe values to avoid HDR NaN bloom or dark faces. */
             fprintf(f,
-                "e_GsmLodsNum = 2\n"
-                "e_GsmSizesWH = 4,40\n"
-                "e_ShadowsMaxTexResSunWH = 512\n"
-                "e_ShadowsMaxTexRes = 256\n"
-                "e_ShadowsPoolSize = 512\n"
-                "e_ShadowsCastViewDistRatio = 0.35\n"
-                "e_ShadowsUpdateViewDistRatio = 35\n"
-                "r_ShadowPoolBudgetPerFrameWH = 150\n"
+                /* Shadows: 1 tight 20m cascade, 256px sun map, no terrain shadow cast, cheaper PCF */
+                "e_GsmLodsNum = 1\n"
+                "e_GsmSizesWH = 20\n"
+                "e_GsmCastFromTerrain = 0\n"
+                "e_ShadowsMaxTexResSunWH = 256\n"
+                "e_ShadowsMaxTexRes = 128\n"
+                "e_ShadowsPoolSize = 256\n"
+                "e_ShadowsCastViewDistRatio = 0.22\n"
+                "e_ShadowsCastViewDistRatioLights = 0.02\n"
+                "e_ShadowsUpdateViewDistRatio = 25\n"
+                "e_ShadowsCacheUpdate = 0\n"
+                "r_ShadowPoolBudgetPerFrameWH = 64\n"
+                "r_ShadowPoolMaxFrames = 15\n"
+                "r_ShadowCastingLightsBudgetWH = 2\n"
+                "r_ShadowCastingLightsMaxCount = 4\n"
+                "r_ShadowsPCFiltering = 0\n"
+                "r_ShadowJittering = 0\n"
+                "r_ShadowCascadesReprojectionWH = 1\n"
                 "r_ShadowsScreenSpace = 0\n"
+                "r_FogShadowsWater = 0\n"
+                /* SVOGI: shorter/wider cones & 30 reflect voxels — light on GPU while keeping warm GI */
                 "e_svoTI_LowSpecMode = 3\n"
+                "e_svoTI_NumberOfBounces = 1\n"
+                "e_svoTI_Reflect_Vox_Max = 30\n"
+                "e_svoTI_ConeMaxLength = 10\n"
+                "e_svoTI_DiffuseConeWidth = 14\n"
+                "e_svoTI_RsmConeMaxLength = 2\n"
+                "e_svoTI_NumStreamingThreads = 1\n"
+                "e_svoTI_GsmCascadeLod = 0\n"
+                "e_svoTI_UpdateGeometry = 0\n"
+                "e_svoTI_VoxelizationPostpone = 1\n"
+                "e_svoTI_ObjectsLod = 2\n"
+                "e_svoTI_ObjectsMaxViewDistanceScale = 0.4\n"
+                /* Volumetrics, reflections, post-process, deferred extras, GMEM resolves & bandwidth */
                 "r_VolumetricClouds = 0\n"
                 "r_VolumetricFogSample = 0\n"
                 "r_VolumetricFogShadow = 0\n"
                 "r_ssdo = 0\n"
                 "r_DeferredShadingSSS = 0\n"
+                "r_DeferredShading3PL = 3\n"
+                "r_DeferredShadingAreaLights = 0\n"
+                "r_DeferredShadingEnableAreaLights = 0\n"
+                "r_DeferredShadingLightLodRatio = 0.5\n"
+                "r_DeferredShadingTiledHairQuality = 0\n"
+                "r_DeferredShadingFilterGBuffer = 0\n"
                 "r_WaterReflections = 0\n"
                 "r_WaterCaustics = 0\n"
+                "r_WaterUpdateFactor = 0.25\n"
                 "r_SSReflections = 0\n"
                 "r_MotionBlur = 0\n"
                 "r_DepthOfField = 0\n"
                 "r_HDRBloomQuality = 0\n"
                 "r_Flares = 0\n"
                 "r_Sunshafts = 0\n"
+                "r_TranspDepthFixup = 0\n"
+                "r_PostProcessHUD3DCache = 2\n"
+                "r_RefractionPartialResolveMaxResolveCountWH = 2\n"
+                "r_TexMaxAnisotropy = 1\n"
+                "r_TexMinAnisotropy = 1\n"
+                "r_EnvTexUpdateInterval = 0.25\n"
+                "e_SkyUpdateRate = 0.25\n"
+                "r_EnableNvidiaAftermath = 0\n"
+                "r_EnableNvidiaAftermathShaderDumps = 0\n"
+                "e_ParticlesMaxScreenFill = 32\n"
+                "e_ParticlesMinDrawPixels = 3\n"
+                "r_ParticlesHalfRes = 1\n"
+                "wh_e_ParticlesViewDistMul = 0.6\n"
                 "q_ShaderPostProcess = 0\n"
                 "q_ShaderHDR = 0\n"
                 "q_ShaderShadow = 0\n"
                 "q_ShaderVegetation = 0\n"
                 "q_ShaderWater = 0\n"
-                "e_LodRatio = 6\n"
-                "e_ViewDistRatio = 35\n"
-                "e_ViewDistRatioVegetation = 42\n"
-                "e_MergedMeshesViewDistRatio = 28\n"
-                "e_MergedMeshesInstanceDist = 3\n"
+                /* Geometry, tessellation, forest vegetation & grass LODs (Warhorse Battle.cfg [1]) */
+                "e_Tessellation = 0\n"
+                "e_DecalsLifeTimeScale = 0.3\n"
+                "e_LodRatio = 5\n"
+                "e_LodFaceAreaTargetSize = 0.03\n"
+                "e_LodFaceAreaTargetSizeVegetationWH = 0.018\n"
+                "e_LodFaceAreaTargetSizeCharacterWH = 0.0035\n"
+                "wh_e_HLodVegetationSwitchingDistances = 8000 700 350 100\n"
+                "wh_e_HLodClusterSwitchingDistanceMin = 35\n"
+                "wh_e_HLodClusterSwitchingDistanceMultiplier = 0.25\n"
+                "e_ViewDistRatio = 32\n"
+                "e_ViewDistRatioDetail = 15\n"
+                "e_ViewDistRatioVegetation = 36\n"
+                "e_VegetationMinSize = 1.0\n"
+                "e_MergedMeshesLodRatio = 4\n"
+                "e_MergedMeshesViewDistRatio = 20\n"
+                "e_MergedMeshesInstanceDist = 2\n"
                 "e_MergedMeshesPool = 3072\n"
-                "e_VegetationUseTerrainColorDistance = 60\n");
+                "e_VegetationUseTerrainColorDistance = 50\n"
+                "e_TerrainDetailMaterialsViewDistZ = 18\n"
+                "e_TerrainDetailMaterialsViewDistXY = 10\n"
+                "e_TerrainUsePROsWH = 0\n"
+                "ca_ClothBypassSimulation = 1\n");
             if (upscaler <= 0) {
                 fprintf(f, "r_AntialiasingMode = 1\n");
             }
         } else if (preset == 1) {
-            /* Balanced (Medium): keeps 4 cascades & higher view distance with mobile-friendly shadows. */
+            /* Balanced (Medium): keeps 4 cascades & higher view distance with mobile-friendly GPU trims. */
             fprintf(f,
-                "e_ShadowsMaxTexResSunWH = 1024\n"
-                "r_VolumetricCloudsRaymarchStepNum = 16\n"
+                "e_ShadowsMaxTexResSunWH = 768\n"
+                "r_ShadowsMaskResolution = 1\n"
+                "e_svoTI_NumStreamingThreads = 1\n"
+                "e_svoTI_ConeMaxLength = 16\n"
+                "e_svoTI_Reflect_Vox_Max = 100\n"
+                "r_VolumetricCloudsRaymarchStepNum = 12\n"
+                "r_RefractionPartialResolveMaxResolveCountWH = 4\n"
+                "r_EnableNvidiaAftermath = 0\n"
+                "r_EnableNvidiaAftermathShaderDumps = 0\n"
+                "ca_ClothBypassSimulation = 1\n"
                 "r_MotionBlur = 0\n");
         }
         fclose(f);
@@ -528,6 +604,9 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
     setenv("VKD3D_FEATURE_LEVEL", "12_1", 0);
     setenv("VKD3D_SHADER_MODEL", "6_2", 0);
     setenv("VKD3D_DEBUG", "warn", 0);
+    /* Mesa Turnip (Adreno 6xx/7xx/8xx): disable slow Khronos conformance shader/sampling
+     * workarounds to lower mobile GPU ALU/bandwidth usage without visual regressions. */
+    setenv("TU_DEBUG", "noconform", 0);
 
     char logp[1300];
     snprintf(logp, sizeof logp, "%s/runtime.log", w64_userdir);
