@@ -22,7 +22,7 @@ Dieses Repository und die vorgefertigten GitHub-Releases enthalten **keinerlei u
 
 ## Architektur
 
-- **Clean-Room x86-64 → ARM64 Engine (`jit/`):** Basiert auf `iced-x86` + Cranelift (`cranelift-codegen`) und unterstützt **beide Modi**:
+- **Clean-Room x86-64 → ARM64 Engine (`jit/`):** Register-gepinnter direkter ARM64-Dynarec (~81–85 % Live-Abdeckung mit Pass-2-VA-sortiertem Hardware-`BL`/`B`-Chaining, gepinntem `GS_REG` für Win64-TEB/TLS und Smart-ARM64-TSO) kombiniert mit `iced-x86` + Cranelift (`cranelift-codegen`) als Fallback (`kcd2jit-v5`), in **beiden Modi**:
   1. **Vorgefertigte Clean-Room Lazy-JIT APK** (0 geliftete Spielsymbole, direkt über GitHub Releases installierbar; übersetzt x86-64-Funktionen direkt auf dem Gerät und speichert sie dauerhaft in `jit_cache/`).
   2. **Reproduzierbarer Self-Build-AOT-Pfad** (`./build.sh --aot "/pfad/zu/KingdomComeDeliverance2"`): kompiliert `WHGame.dll` & Engine-DLLs deiner eigenen PC-Kopie per Docker vorab in nativen ARM64-Maschinencode in deine private lokale APK — inklusive automatischem Lazy-JIT-Fallback für nicht vorab erfasste Funktionen.
 - **Direct3D 12 → Vulkan (`gfx/` + `vkd3d-proton`):** Eigene DXGI-1.6-/D3D12-Win64-ABI-Brücke auf Android `arm64-v8a` `vkd3d-proton`, mit persistentem DXIL→SPIR-V-Shader-Cache (`vkd3d_cache/`) und echtem `clock_nanosleep`-Frame-Pacer (`30 | 45 | 60 | Offen`).
@@ -42,7 +42,7 @@ Dieses Repository und die vorgefertigten GitHub-Releases enthalten **keinerlei u
 
 ## Option 1: Vorgefertigte Clean-Room Lazy-JIT APK installieren (ohne PC-Build)
 
-1. Lade `KingdomComeDeliverance2-Android-Lazy-0.1.1.apk` (und prüfe `SHA256SUMS.txt`) aus den [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases) herunter.
+1. Lade `KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (und prüfe `SHA256SUMS.txt`) aus den [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases) herunter.
 2. Installiere die APK auf deinem Android-`arm64-v8a`-Gerät (Android 10+ / API 29+, **mind. 12–16 GB RAM empfohlen**, 24 GB ideal; ~95 GB freier interner oder microSD-Speicher).
 3. Starte **Kingdom Come: Deliverance II** und stelle deine eigene PC-Installation (~90 GB, mit `Bin/Win64MasterMasterSteamPGO/KingdomCome.exe`, `WHGame.dll`, `Bin/Win64Shared/`, `Engine/`, `Data/`, `Localization/`) bereit:
    - **Ordner wählen** (Android SAF),
@@ -77,13 +77,13 @@ cd kingdom-come-deliverance-2-android
 ```
 
 Die signierte, 16-KiB-ausgerichtete APK sowie `SHA256SUMS.txt` liegen anschließend in `out/`:
-- `out/KingdomComeDeliverance2-Android-AOT-0.1.1.apk` (privater lokaler Build — nicht weitergeben)
-- `out/KingdomComeDeliverance2-Android-Lazy-0.1.1.apk` (Clean-Room-Build)
+- `out/KingdomComeDeliverance2-Android-AOT-0.2.0.apk` (privater lokaler Build — nicht weitergeben)
+- `out/KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (Clean-Room-Build)
 
 ### Optionale AOT-Parameter
 - `--caps 0` *(Standard)*: ARMv8.0-A-Basiskompatibilität (läuft auf allen 64-Bit-Android-Geräten).
 - `--caps 7`: Aktiviert ARMv8.2+-Erweiterungen für moderne Snapdragon-8-Gen-2/3/Elite-SoCs.
-- `--tso 3` *(Standard)*: Smart-TSO-Speicherordnung (empfohlene Balance aus Stabilität und Leistung).
+- `--tso 1` *(Standard ab v0.2.0)*: Smart-TSO-Speicherordnung (barrierefrei für Stack/TEB/`.rdata`, `LDAR`/`STLR` für schreibbare Globals & lockfreie Sync-Pfade).
 
 ---
 
@@ -92,7 +92,9 @@ Die signierte, 16-KiB-ausgerichtete APK sowie `SHA256SUMS.txt` liegen anschließ
 - **SoC / GPU:** Qualcomm Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite (Adreno 740 / 750 / 830 mit `DD-Turnip-Emu` oder System-Vulkan).
 - **RAM:** **16–24 GB RAM** empfohlen (CryEngines Kutná-Hora-/Suchdol-Karte + DX12-Heaps + JIT-Cache erreichen mobil ca. 6–9 GB PSS). Geräte mit 8 GB RAM werden beim Laden der Spielwelt in der Regel durch Androids `lmkd` beendet.
 - **Speicherplatz:** ~95 GB frei (microSD wird nativ über `getExternalFilesDirs` unterstützt).
-- **Standard-Mobil-Einstellungen:** `720p (1280px)`, Preset `Niedrig`, `30 FPS`-Limit (reines `clock_nanosleep`-Pacing, 4 gemeldete logische CPUs für geringe Wärmeentwicklung).
+- **Standard-Mobil-Einstellungen & verifizierte v0.2.0-Leistung (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
+  - Standard: `720p (1280×720)`, Preset `Niedrig`, `30 FPS`-Limit (oder `600p (1066×600)` / `540p (960×540)` für höhere Bildraten).
+  - Live-3D-Open-World Trosecko (warmer `kcd2jit-v5`): **`44,93 FPS`** (`p50 = 16,7 ms` 60-FPS-Median, `max = 33,3 ms`) bei `540p Niedrig`, **`35,5–41,1 FPS`** (`p50 = 16,7–33,3 ms`) bei `720p Niedrig` — **mehr als doppelt so schnell wie v0.1.1 (`20,23 FPS`)** — bei gleichzeitiger Senkung der Hauptmenü-CPU-Temperatur von `105,4 °C` auf `64,1 °C` (`-41,3 °C`) durch Beseitigung aller Spin-Wait-Schleifen.
 
 ---
 

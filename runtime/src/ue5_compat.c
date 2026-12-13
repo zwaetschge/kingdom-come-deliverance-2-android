@@ -235,7 +235,7 @@ static void cnd_timedwait_(CPU *c)
 }
 extern uint32_t w64_wait_objs(int n, const uint64_t *hs, int all, uint32_t ms);
 extern int w64_close_waitable(uint64_t h);
-static void thrd_yield_(CPU *c) { sched_yield(); RETV(); }
+static void thrd_yield_(CPU *c) { w64_yield_backoff(); RETV(); }
 static void thrd_id_(CPU *c) { RET(w64_thread_id()); }
 static void thrd_join_(CPU *c)
 {

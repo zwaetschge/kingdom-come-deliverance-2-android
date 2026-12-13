@@ -1,28 +1,28 @@
 # Kingdom Come: Deliverance II — Android Port Status & Hardware Verification
 
-**Version:** `0.1.1-lazy` (`versionCode = 14`)  
-**Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v1` · **Steam AppID:** `1771300`  
+**Version:** `0.2.0-lazy` (`versionCode = 24`)  
+**Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v5` · **Steam AppID:** `1771300`  
 **Target:** Android `arm64-v8a` (API 29–35, 16-KiB ELF page aligned, ARMv8.0-A baseline)  
-**Verified Release APK SHA-256:** `56fa633c64df4a98b5ea840ac87b8f8897a896013e5b04db8ddab4431ee936b8` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols, `0` LRCPC2)
+**Verified Release APK SHA-256:** `212b1298ae9f2b828d672856ece6e61651cf1e1e340e9a6b835e5f3463e885b7` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
 
 ---
 
 ## 1. Real Android Hardware Verification (AYN Odin 3)
 
 **Device:** AYN Odin 3 (Qualcomm Snapdragon 8 Elite / Adreno 830, 24 GB RAM, 1920×1080 display, Android 15, built-in Xbox Wireless Controller, microSD game storage).  
-**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.1.1.apk` (`versionCode=14`, verified byte-for-byte SHA-256 `c4f58c200d1136567b0dd7c77bf54c94c1bf9b0c447d8c36801bb911636d878f`; extends `v0.1.0-lazy` `vc=12` Siege of Suchdol verification with Trosecko open-world & German text/UI verification).  
+**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (`versionCode=24`, SHA-256 `212b1298ae9f2b828d672856ece6e61651cf1e1e340e9a6b835e5f3463e885b7`; extends `v0.1.0`/`v0.1.1` Siege of Suchdol & German localization verification with Register-Pinned ARM64 Dynarec `kcd2jit-v5`, spin-wait thermal elimination, and warm-cache Trosecko benchmarks).  
 **Vulkan Driver:** `DD-Turnip-Emu v1.5.0 [auto]` (downloaded 1-tap inside the launcher from `Droid-Deck/Drivers`, SHA-256 verified, loaded via `libadrenotools` → `Turnip Adreno (TM) 830`, Vulkan `1.4.370`, D3D `12_1` / SM `6.2`, 17,322 MB reported VRAM).  
-**Settings:** `720p (1280×720)`, `Low` preset, `30 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
+**Settings Tested:** `720p (1280×720)`, `600p (1066×600)` launcher preset added, `540p (960×540)`, `Low` preset, `60 FPS` & `30 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
 
 | Verification Area | Status | Observed Hardware Result |
 |---|---|---|
-| Launcher Branding & Localization | **PASS** | Transparent clickable Plum Productions logo (`drawable-nodpi/plum_productions_logo.png`), automatic German UI matching device locale (EN/DE 89/89 key parity), SD card auto-detection (`getExternalFilesDirs`). |
+| Launcher Branding & Localization | **PASS** | Trimmed transparent clickable Plum Productions logo (`1086×933` `drawable-nodpi/plum_productions_logo.png`) rendered at `204 dp` height in landscape split column (`188 dp` portrait banner) — `https://github.com/zwaetschge` clearly legible on Odin 3 screenshot; automatic EN/DE UI, `600p` added, SD card auto-detection. |
 | On-Demand `DD-Turnip-Emu` Downloader | **PASS** | 1-tap `DD-Turnip laden` downloaded `DD-Turnip-Emu v1.5.0`, verified `.sha256`, preserved `meta.json`/`NOTICE`/`LICENSES/`, cleared `.vk_boot_pending` on frame 1 `Present()`. |
-| Boot → Main Menu → New Game | **PASS** | Warhorse / CryEngine splashes → Main Menu → `New Game` → `Standard Mode` → Bink2 `intro_new_game` → `kutnohorsko` level load (95 blocking PSOs in `0.068 s` warm, 15,989 graphics PSOs + 61 compute PSOs precached). |
-| Real Interactive 3D In-Game Rendering | **PASS** | Siege of Suchdol (*Last Rites*, Captain Godwin, courtyard + front ramparts, crossbow ADS, animated defenders/Dry Devil, SVOGI, torches, HUD). Zero visual glitches, zero alpha=0 transparency, zero crashes (`[crash]: 0`). |
-| Displayed 3D FPS & Frametimes (`SurfaceFlinger` BLAST) | **PASS** | **`20.23 FPS`** displayed in heavy Siege of Suchdol 3D courtyard (`127` frames over `6.23 s`, `p50 = 50.0 ms`, `p95 = 66.6 ms`, `p99 = 83.3 ms`, `max = 83.3 ms`, `min = 16.7 ms` — Clean-Room Lazy JIT mode; `30.0 FPS` locked in menus/intro via pure `clock_nanosleep` pacer). |
-| Memory (`dumpsys meminfo ch.plum.kcd2:game`) | **MEASURED** | In-game 3D peak: **`TOTAL PSS: 10,376,533 KB` (~9.90 GiB)**, **`TOTAL RSS: 10,517,922 KB` (~10.03 GiB)** (`Native Heap: 3.21 GiB`, `Graphics: 4.51 GiB`, `SWAP: 0 KB`). Confirms **16–24 GB RAM** recommendation. |
-| Thermals (`dumpsys battery` & `thermal_zone`) | **MEASURED** | Battery `41.0 °C` immediately after full `kutnohorsko` load + 15,989 PSOs + live 3D courtyard gameplay. |
+| ARM64 Dynarec Coverage & Warm Chaining (`kcd2jit-v5`) | **PASS** | Full `WHGame.dll` sweep: `265,837/265,837` (100.0%, `0` skipped in `7.4 s`), `84.1%` total / `92.7%` non-EH Dynarec. Live Odin 3 warm `kcd2jit-v5` (`145 MB`): `141,172` cached functions (`81.4%` live Dynarec), **`292,617 / 344,210` (`85.0%`)** direct calls patched into 1-instruction hardware `BL`/`B` branches. |
+| Displayed 3D FPS & Frametimes (`SurfaceFlinger` BLAST, Trosecko Open World) | **PASS** | **540p Low (60 FPS cap, warm `kcd2jit-v5`):** **`44.93 FPS`** (`n=125`, `min=16.7 ms`, **`p50=16.7 ms`** 60-FPS median, `p95=33.3 ms`, `p99=33.3 ms`, **`max=33.3 ms`** — **+122% vs v0.1.1 `20.23 FPS`**). **720p Low (60 FPS cap):** **`35.50–41.09 FPS`** (`p50=16.7–33.3 ms`, `p95=33.3 ms`, `max=33.3–50.0 ms`, GPU-bound at 99.7% Adreno 830). |
+| Thermal & Idle Spin-Wait Reduction | **PASS** | Main Menu peak CPU dropped **`105.4 °C → 64.1 °C` (`-41.3 °C`)**, `Main` thread `7.6%` CPU, `Network` `0.0%` CPU, `612%/800%` CPU idle. Zero 100%-CPU runaway threads in live 3D gameplay. |
+| Real Interactive 3D In-Game Rendering | **PASS** | Trosecko open-world forest/river/riders + Siege of Suchdol verified visually clean (zero rainbow HDR bloom, zero alpha=0 transparency, crisp German dialogue & subtitles, zero crashes). |
+| Memory (`VmRSS` / `dumpsys meminfo`) | **MEASURED** | Trosecko open world steady-state `VmRSS ~4.6–5.3 GiB`; Kutná Hora / Siege of Suchdol peak `9.90 GiB` PSS (`10.03 GiB` RSS, `SWAP: 0 KB`). Confirms **16–24 GB RAM** recommendation. |
 | Audio (`AAudio` + FMOD WASAPI + XAudio 2.9) | **PASS** | `AAudio 48000 Hz 2ch frames=512 (ll=1)`. Intro video locked `48.0 kHz` (`0` underruns); live 3D Siege of Suchdol battle audio `[wasapi] peak 0.776–1.705`, `0 of 1000 blocks short`. |
 | Hardware Gamepad & Touch Controls | **PASS** | Built-in `Xbox Wireless Controller` detected (`XInputGetCapabilities(0) connected=1`, `[xinput] pad 0 polled (connected=1)`, `[android] first gamepad button event btn=0 mask=0x1000`). Verified native Xbox UI glyphs, menu navigation, walking up the ramparts, and aiming/firing crossbow live on Odin 3, plus touch-to-click menus and touch camera look. |
 | Accessible Saves | **PASS** | Live autosave (`SaveEntities: 35991 entities saved`) wrote `3.1 MiB` (`3,277,707` bytes) to `/sdcard/Android/media/ch.plum.kcd2/saves/kingdomcome2/saves/playline0/permanent001.whs` with `.nomedia` present. |
@@ -43,7 +43,16 @@
 
 ---
 
-## 3. Key Technical Fixes Built into v0.1.0 / v0.1.1
+## 3. Key Technical Fixes Built into v0.1.0 – v0.2.0
+
+- **Register-Pinned Direct ARM64 Dynarec & `kcd2jit-v5` (`v0.2.0`, `jit/src/arm64_dynarec.rs`, `arm64_asm.rs`, `cache.rs`, `decoder.rs`, `lower.rs`, `runtime/src/w64_jit.c`):**
+  - Pinned guest GPRs (`x0..x15`), XMMs (`v0..v15`), and Win64 `GS_REG` (`x21 = cpu->gs_base`) in hardware ARM64 registers with Pass-2 VA-sorted RX slab direct `BL`/`B` branch chaining (`85.0%` chained live) and automatic cleanup of older `kcd2jit-v1..v4` files.
+  - Merged contiguous MSVC `UNW_FLAG_CHAININFO` shrink-wrap `.pdata` chunks back into parent spans, applied Smart ARM64 TSO (`SE64_JIT_TSO=1`) with `is_rodata` discrimination (so writable `[rip+disp]` globals get `LDAR`/`STLR` while `.rdata`/stack/TEB stay barrier-free), and enforced `is_standalone_func_entry()` on external branches so MSVC PGO cold→hot mid-function returns (e.g., `CStreamEngine::FreeFinishedRequests`) preserve live `RFLAGS` across chunk boundaries.
+- **Spin-Wait & Thermal Elimination (`v0.2.0`, `android_main.c`, `kcd2_compat.c`, `k32_sync.c`, `ue5_compat.c`, `win_extra.c`, `hat_win32.c`, `win_more.c`):**
+  - Replaced SDL3 3.4.8 Android `SDL_WaitEventTimeout` 100%-CPU wake-sentinel bug with `SDL_PollEvent` + `nanosleep(2ms/8ms)`.
+  - Fixed `msvcp_Xtime_get_ticks_` to return Unix 1970 epoch (fixed 200%-CPU `std::this_thread::sleep_for` signed `int64_t` overflow spin).
+  - Wired `thrd_yield_` and empty/error `select_`/`ws_select_` calls to `w64_yield_backoff()` / `nanosleep`, implemented `SetThreadDescription_` → `pthread_setname_np`, and restored `W64_MAX_CPUS=6` so CryEngine JobWorkers stay balanced.
+- **Launcher Polish (`v0.2.0`, `Launcher.java`):** Added `600p (1066px)` resolution option and upgraded the trimmed transparent Plum Productions banner (`1086×933`) to `204 dp` landscape / `188 dp` portrait height so `https://github.com/zwaetschge` is crisp and legible on handheld screens.
 
 0. **Automatic System-Language Text Localization & Scaleform Font Fix (`v0.1.1`, `Kcd2Activity.java`, `k32_misc.c`, `win_extra.c`, `ue5_compat.c`, `kcd2_compat.c`, `steam.c`, `ucrt.c`):** Forwards Android `Locale.getDefault()` (`W64_LANG`/`W64_LOCALE`) into Win32 & Steam locale APIs and seeds `<Attr name="g_language" value="..."/>` once into `profiles/default/attributes.xml` (never in `user.cfg`, so Scaleform `GfxLoader` loads `Libs/UI/gfxfontlib_glyphs.gfx` cleanly on profile login). Preserves any subsequent manual in-game Settings changes. Also implements `api-ms-win-crt-math-l1-1-0.dll!erff`/`erf`/`erfcf`/`erfc`. Verified on Odin 3 (`de-CH` → German Main Menu, German loading screen with Umlauts, and live 3D Trosecko open-world dialogue `Zustimmen`/`Widersprechen`, zero tofu boxes).
 

@@ -34,7 +34,7 @@ public class Launcher extends Activity {
     static final String PREF_GYRO_MODE = "gyro_mode";
     static final String PREF_GYRO_SENS = "gyro_sens";
 
-    private static final int[] RES_CHOICES = { 960, 1280, 1600, 1920, 0 };
+    private static final int[] RES_CHOICES = { 960, 1066, 1280, 1600, 1920, 0 };
     private static final int[] FPS_CHOICES = { 30, 45, 60, 0 };
     private static final float[] GYRO_SENS_CHOICES = { 0.5f, 1.0f, 1.5f, 2.0f };
 
@@ -135,6 +135,7 @@ public class Launcher extends Activity {
     private String resLabel(int w) {
         if (w <= 0) return getString(R.string.res_native);
         if (w == 960) return "540p (960px)";
+        if (w == 1066) return "600p (1066px)";
         if (w == 1280) return "720p (1280px)";
         if (w == 1600) return "900p (1600px)";
         if (w == 1920) return "1080p (1920px)";
@@ -332,18 +333,14 @@ public class Launcher extends Activity {
         col.setPadding(dp(28), dp(24), dp(28), dp(24));
         col.setBackgroundColor(bgColor);
 
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        headerRow.setPadding(0, 0, 0, dp(16));
-
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setPadding(0, 0, 0, dp(12));
 
         TextView title = new TextView(this);
         title.setText(R.string.app_name);
         title.setTextColor(Color.rgb(218, 174, 92));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(title);
 
@@ -351,8 +348,7 @@ public class Launcher extends Activity {
         sub.setText(getString(Kcd2Activity.hasBundledAot(this) ? R.string.subtitle_aot : R.string.subtitle_lazy, BuildConfig.VERSION_NAME));
         sub.setTextColor(Color.rgb(196, 176, 150));
         titleCol.addView(sub);
-
-        headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        col.addView(titleCol);
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.plum_productions_logo);
@@ -362,10 +358,6 @@ public class Launcher extends Activity {
         logo.setOnClickListener(v -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/zwaetschge"))); } catch (Throwable ignored) { }
         });
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
-        logoLp.leftMargin = dp(16);
-        headerRow.addView(logo, logoLp);
-        col.addView(headerRow);
 
         status = new TextView(this);
         status.setTextColor(Color.rgb(240, 232, 220));
@@ -516,18 +508,46 @@ public class Launcher extends Activity {
         TextView help = new TextView(this);
         help.setTextColor(Color.rgb(184, 166, 144));
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        help.setPadding(0, dp(16), 0, 0);
+        help.setPadding(0, dp(14), 0, 0);
         help.setText(getString(R.string.help_text,
                 importDir(this).getAbsolutePath(),
                 obbDir(this) != null ? obbDir(this).getAbsolutePath() : "Android/obb/ch.plum.kcd2",
                 savesDir(this).getAbsolutePath(),
                 userDir(this).getAbsolutePath()));
-        col.addView(help);
+
+        boolean wideLandscape = getResources().getConfiguration().screenWidthDp >= 680;
+        View rootView;
+        if (wideLandscape) {
+            col.addView(help);
+            LinearLayout split = new LinearLayout(this);
+            split.setOrientation(LinearLayout.HORIZONTAL);
+            split.setBackgroundColor(bgColor);
+            split.setPadding(dp(20), dp(16), dp(20), dp(16));
+            col.setPadding(0, 0, dp(16), 0);
+            split.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            LinearLayout sideBrand = new LinearLayout(this);
+            sideBrand.setOrientation(LinearLayout.VERTICAL);
+            sideBrand.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(236), dp(204));
+            sideBrand.addView(logo, blp);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(248), ViewGroup.LayoutParams.MATCH_PARENT);
+            slp.gravity = Gravity.CENTER_VERTICAL;
+            split.addView(sideBrand, slp);
+            rootView = split;
+        } else {
+            LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(188));
+            logoLp.gravity = Gravity.CENTER_HORIZONTAL;
+            logoLp.topMargin = dp(16);
+            col.addView(logo, logoLp);
+            col.addView(help);
+            rootView = col;
+        }
 
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         sv.setBackgroundColor(bgColor);
-        sv.addView(col);
+        sv.addView(rootView);
         setContentView(sv);
         refresh();
     }

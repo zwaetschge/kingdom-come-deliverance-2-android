@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
 #include <sys/system_properties.h>
+#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -93,6 +94,7 @@ static int g_rc = -1;
 static void *game_thread(void *arg)
 {
     (void)arg;
+    pthread_setname_np(pthread_self(), "KCD2Main");
     if (w64_load(w64_gamedir)) {
         w64_log("[android] cannot load Kingdom Come: Deliverance II from %s", w64_gamedir);
         g_rc = 2;
@@ -406,8 +408,46 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
             "r_VSync = 0\n"
             "sys_MaxFPS = %d\n"
             "r_TexturesStreamPoolSize = %d\n"
-            "r_ShadersAsyncCompiling = 3\n",
+            "r_ShadersAsyncCompiling = 3\n"
+            "e_svoTI_NumStreamingThreads = 1\n"
+            "e_svoTI_AsyncCompute = 0\n"
+            "r_FogShadowsWater = 0\n",
             spec, sw, sh, fps > 0 ? fps : 0, tex_pool);
+        if (preset <= 0) {
+            /* Performance (Low): trim desktop-only sun shadow cascades, volumetric cloud steps,
+             * and dense forest draw-call radius for cool 45-60 FPS on mobile.
+             * NOTE: keep SVOTI probe/cone/fog-tex dimensions at CryEngine defaults to avoid HDR NaN bloom. */
+            fprintf(f,
+                "e_GsmLodsNum = 3\n"
+                "e_GsmSizesWH = 2,10,60\n"
+                "e_ShadowsMaxTexResSunWH = 1024\n"
+                "e_ShadowsMaxTexRes = 512\n"
+                "e_ShadowsPoolSize = 1024\n"
+                "e_ShadowsCastViewDistRatio = 0.45\n"
+                "e_ShadowsUpdateViewDistRatio = 45\n"
+                "r_ShadowPoolBudgetPerFrameWH = 250\n"
+                "r_ShadowsScreenSpace = 0\n"
+                "e_svoTI_LowSpecMode = 3\n"
+                "r_VolumetricCloudsRaymarchStepNum = 12\n"
+                "r_VolumetricFogSample = 0\n"
+                "r_VolumetricFogShadow = 0\n"
+                "r_SSReflections = 0\n"
+                "r_MotionBlur = 0\n"
+                "r_AntialiasingMode = 1\n"
+                "e_LodRatio = 7\n"
+                "e_ViewDistRatio = 38\n"
+                "e_ViewDistRatioVegetation = 48\n"
+                "e_MergedMeshesViewDistRatio = 32\n"
+                "e_MergedMeshesInstanceDist = 4\n"
+                "e_MergedMeshesPool = 4096\n"
+                "e_VegetationUseTerrainColorDistance = 60\n");
+        } else if (preset == 1) {
+            /* Balanced (Medium): keeps 4 cascades & higher view distance with mobile-friendly shadows. */
+            fprintf(f,
+                "e_ShadowsMaxTexResSunWH = 1280\n"
+                "r_VolumetricCloudsRaymarchStepNum = 20\n"
+                "r_MotionBlur = 0\n");
+        }
         fclose(f);
     }
 }
@@ -432,7 +472,13 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
             snprintf(fbuf, sizeof fbuf, "%d", fps);
             setenv("W64_FPS_CAP", fbuf, 0);
         }
-        setenv("W64_MAX_CPUS", (fps > 0 && fps <= 30) ? "4" : "6", 0);
+        /* Report 6/8 CPUs on mobile SoCs so CryEngine spawns 4 Regular JobWorkers alongside
+         * KCD2Main and SRenderThread while leaving 2 cores free for vkd3d/Vulkan, AAudio & SF.
+         * (4 CPUs starved CryEngine down to 2 JobWorkers and regressed 3D FPS by ~30%.) */
+        setenv("W64_MAX_CPUS", "6", 0);
+        /* Smart ARM64 TSO (mode 1): LDAR/STLR on writable globals, sync/LOCK/FENCE/PAUSE
+         * functions, and spin-wait loops; fast out-of-order LDR/STR on regular math/render code. */
+        setenv("SE64_JIT_TSO", "1", 0);
     }
 
     /* Persistent vkd3d-proton DXIL->SPIR-V shader cache + mobile-safe config */
@@ -519,36 +565,44 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
         return 1;
     }
 
+    /* Note: SDL3 3.4.8's SDL_WaitEventTimeout on Android self-wakes via SDL_EVENT_POLL_SENTINEL ->
+     * Android_SendLifecycleEvent(WAKE), pinning a 4.3 GHz prime core at 100% CPU.
+     * Draining with SDL_PollEvent + short nanosleep keeps 125-500 Hz input latency at <0.2% CPU. */
     for (;;) {
         SDL_Event e;
-        if (!SDL_WaitEventTimeout(&e, 200)) continue;
-        switch (e.type) {
-        case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
-            key(&e.key);
-            break;
-        case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED:
-        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-            gamepad_event(&e);
-            break;
-        case SDL_EVENT_WINDOW_RESTORED:
-        case SDL_EVENT_WINDOW_SHOWN:
-        case SDL_EVENT_WINDOW_EXPOSED:
-        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-            attach_surface();
-            if (hp_wsi_has_window()) {
-                hp_wsi_pause(0, 0);
-                if (g_astream) SDL_ResumeAudioStreamDevice(g_astream);
-                w64_user32_post_input(WM_ACTIVATEAPP, 1, 0);
+        int got = 0;
+        while (SDL_PollEvent(&e)) {
+            got = 1;
+            switch (e.type) {
+            case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
+                key(&e.key);
+                break;
+            case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED:
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                gamepad_event(&e);
+                break;
+            case SDL_EVENT_WINDOW_RESTORED:
+            case SDL_EVENT_WINDOW_SHOWN:
+            case SDL_EVENT_WINDOW_EXPOSED:
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                attach_surface();
+                if (hp_wsi_has_window()) {
+                    hp_wsi_pause(0, 0);
+                    if (g_astream) SDL_ResumeAudioStreamDevice(g_astream);
+                    w64_user32_post_input(WM_ACTIVATEAPP, 1, 0);
+                }
+                break;
+            case SDL_EVENT_TERMINATING:
+            case SDL_EVENT_QUIT:
+                w64_shutdown(0);
+                break;
+            default:
+                break;
             }
-            break;
-        case SDL_EVENT_TERMINATING:
-        case SDL_EVENT_QUIT:
-            w64_shutdown(0);
-            break;
-        default:
-            break;
         }
+        struct timespec ts = { 0, got ? 2000000L : 8000000L };
+        nanosleep(&ts, NULL);
     }
     return 0;
 }

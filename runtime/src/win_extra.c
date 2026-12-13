@@ -307,7 +307,13 @@ static void select_(CPU *c)
     struct timeval tv, *ptv = NULL;
     if (A(4)) { tv.tv_sec = (int32_t)rd32(A(4)); tv.tv_usec = (int32_t)rd32(A(4) + 4); ptv = &tv; }
     int r = select(maxfd + 1, hr ? &rf : NULL, hw ? &wf : NULL, he ? &ef : NULL, ptv);
-    if (r < 0) { t_wsa_err = errno_to_wsa(errno); RET(SOCKET_ERROR); }
+    if (r < 0) {
+        int e = errno;
+        t_wsa_err = errno_to_wsa(e);
+        if (e == EBADF || e == EINVAL) w64_yield_backoff();
+        RET(SOCKET_ERROR);
+    }
+    if (maxfd < 0 && (!ptv || (tv.tv_sec == 0 && tv.tv_usec == 0))) w64_yield_backoff();
     if (hr) pfd_to_wfd(A(1), &rf);
     if (hw) pfd_to_wfd(A(2), &wf);
     if (he) pfd_to_wfd(A(3), &ef);

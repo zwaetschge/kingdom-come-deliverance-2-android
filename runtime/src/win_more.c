@@ -6,6 +6,7 @@
  */
 #define _GNU_SOURCE
 #include "w64.h"
+#include <pthread.h>
 #include <strings.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,6 +43,23 @@ static void GetDpiForMonitor_(CPU *c)
     RET(0);
 }
 static void GetDpiForWindow_(CPU *c) { RET(96); }
+static void SetThreadDescription_(CPU *c)
+{
+    uint64_t h = A(0), wptr = A(1);
+    if (wptr && (h == (uint64_t)-2 || h == 0xFFFFFFFFFFFFFFFEULL || h == 0)) {
+        char nm[16];
+        int n = 0;
+        const uint16_t *w = (const uint16_t *)(uintptr_t)wptr;
+        while (n < 15 && w[n]) {
+            uint16_t ch = w[n];
+            nm[n++] = (ch >= 0x20 && ch < 0x7f) ? (char)ch : '_';
+        }
+        nm[n] = 0;
+        if (n > 0) pthread_setname_np(pthread_self(), nm);
+    }
+    RET(0);
+}
+
 static void AppPolicyGetProcessTerminationMethod_(CPU *c) { if (A(1)) wr32(A(1), 0); RET(0); }
 static void AppPolicyGetThreadInitializationType_(CPU *c) { if (A(1)) wr32(A(1), 0); RET(0); }
 static void SetProcessDpiAwareness_(CPU *c) { RET(0); }
@@ -294,7 +312,7 @@ static const w64_export_t more_exports[] = {
     { "USER32.dll", "SetProcessDPIAware", Ok1b_ },
     { "KERNEL32.dll", "AppPolicyGetProcessTerminationMethod", AppPolicyGetProcessTerminationMethod_ },
     { "KERNEL32.dll", "AppPolicyGetThreadInitializationType", AppPolicyGetThreadInitializationType_ },
-    { "KERNEL32.dll", "SetThreadDescription", ret0 },
+    { "KERNEL32.dll", "SetThreadDescription", SetThreadDescription_ },
     { "UIAutomationCore.DLL", "UiaClientsAreListening", ret0 },
     { "UIAutomationCore.DLL", "UiaHostProviderFromHwnd", OleNotImpl_ },
     { "UIAutomationCore.DLL", "UiaReturnRawElementProvider", ret0 },

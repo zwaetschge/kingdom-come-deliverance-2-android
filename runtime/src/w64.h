@@ -163,6 +163,7 @@ uint32_t w64_get_last_error(void);
 
 /* time */
 uint64_t w64_now_ns(void);
+void     w64_yield_backoff(void);
 
 /* the TEB of the calling thread */
 extern __thread uint8_t *w64_teb;

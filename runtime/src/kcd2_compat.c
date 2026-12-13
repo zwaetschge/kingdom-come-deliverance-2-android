@@ -214,9 +214,12 @@ static void msvcp_Query_perf_counter_(CPU *c)
 }
 static void msvcp_Xtime_get_ticks_(CPU *c)
 {
+    /* MSVC MSVCP140 _Xtime_get_ticks returns 100-ns ticks since 1970-01-01 (Unix epoch),
+     * NOT Windows FILETIME 1601 epoch! Adding 11644473600s overflows int64_t nanoseconds
+     * in std::this_thread::sleep_for / condition_variable::wait_for, causing 100% CPU spins. */
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    RET(((uint64_t)ts.tv_sec + 11644473600ULL) * 10000000ULL + (uint64_t)ts.tv_nsec / 100ULL);
+    RET((uint64_t)ts.tv_sec * 10000000ULL + (uint64_t)ts.tv_nsec / 100ULL);
 }
 static void crt_uncaught_exc_(CPU *c){ RET(0); }
 

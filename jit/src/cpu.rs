@@ -35,6 +35,7 @@ pub type SeCpuidFn64 = extern "C" fn(*mut c_void, u32, u32, *mut u32) -> i32;
 pub type SeXgetbvFn64 = extern "C" fn(*mut c_void, u32, *mut u64) -> i32;
 pub type SeSafepointFn64 = extern "C" fn(*mut SeCpu) -> i32;
 pub type SeReturnContinuation64 = extern "C" fn(*mut SeCpu) -> i32;
+pub type SeSyscallFn64 = extern "C" fn(*mut SeCpu) -> i32;
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -85,6 +86,8 @@ pub struct SeCpu {
     pub return_prediction_misses: u64,
     pub region_gate: *mut c_void,
     pub region_count_shared: *mut usize,
+    pub fs_base: u64,
+    pub syscall_fn: Option<SeSyscallFn64>,
 }
 
 #[repr(C)]
@@ -119,7 +122,7 @@ const _: () = {
     assert!(core::mem::size_of::<SeRegion>() == 32);
     assert!(core::mem::size_of::<SeReturnPrediction64>() == 24);
     assert!(core::mem::size_of::<SeImportEntry64>() == 24);
-    assert!(core::mem::size_of::<SeCpu>() == 6704);
+    assert!(core::mem::size_of::<SeCpu>() == 6720);
     assert!(core::mem::offset_of!(SeCpu, r) == 0);
     assert!(core::mem::offset_of!(SeCpu, rip) == 128);
     assert!(core::mem::offset_of!(SeCpu, flags) == 136);
@@ -138,4 +141,6 @@ const _: () = {
     assert!(core::mem::offset_of!(SeCpu, xgetbv) == 488);
     assert!(core::mem::offset_of!(SeCpu, mxcsr) == 500);
     assert!(core::mem::offset_of!(SeCpu, safepoint) == 512);
+    assert!(core::mem::offset_of!(SeCpu, fs_base) == 6704);
+    assert!(core::mem::offset_of!(SeCpu, syscall_fn) == 6712);
 };

@@ -1,27 +1,134 @@
-//! Persistent ASLR-safe on-device relocatable JIT code cache (`<userdir>/jit_cache/`).
+//! Persistent ASLR-safe on-device relocatable JIT/Dynarec code cache (`<userdir>/jit_cache/`).
 //!
-//! Format: append-only binary log `<cache_dir>/kcd2jit-v1-<arch>-<pe_sha16>.bin`.
-//! Each record stores the unpatched relocatable machine code + `(offset, helper_id)` table.
-//! On reload, `patch_relocs` fills in current-process helper addresses so cached code is
-//! 100% ASLR-safe across restarts, and truncated tail records are safely ignored.
+//! Format (`v2` / `REC2`): append-only binary log
+//! `<cache_dir>/kcd2jit-v2-<arch>-c<caps>-t<tso>-<pe_sha16>.bin`.
+//! Each record stores unpatched relocatable machine code + Cranelift `(offset, helper_id)` table
+//! + ARM64 Dynarec direct call/tail-jump `(offset|is_tail, target_va)` sites.
+//! On warm reload (and for optional Self-Build AOT bundles), `load_bundles` packs ALL cached
+//! functions VA-sorted 16-byte aligned into a single contiguous `RW` slab, patches Cranelift
+//! helper relocs AND chains ~99% of all Dynarec direct CALL/JMP sites into single-instruction
+//! hardware `BL`/`B` branches, and seals the slab `PROT_READ | PROT_EXEC` once (100% W^X safe).
 
-use crate::arena::{CodeTable, WxArena};
+use crate::arena::{CodeTable, WxArena, TAG_C_ABI, TAG_EH};
 use crate::cpu::SeNtFn64;
+#[cfg(target_arch = "aarch64")]
+use crate::lower::patch_arm64_direct_branch;
 use crate::lower::{arm_tso_mode, host_arm64_caps, patch_relocs, CompiledCode};
 use crate::memory::HELPER_COUNT;
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const CACHE_MAGIC: &[u8; 8] = b"KCD2JT01";
-pub const CACHE_VERSION: u32 = 1;
-pub const RECORD_MAGIC: u32 = 0x5245_4331; // "REC1"
+pub const CACHE_VERSION: u32 = 5;
+pub const RECORD_MAGIC: u32 = 0x5245_4332; // "REC2"
 
 pub const FLAG_EH: u32 = 4;
+pub const FLAG_DYNAREC: u32 = 8;
 
-/// Streaming writer for large ASLR-safe relocatable ARM64 AOT bundles so even 300k+
-/// functions (e.g. full `re2.exe`) build in < 2 GB RAM on modest host machines.
+#[cfg(target_os = "android")]
+extern "C" {
+    fn __android_log_write(
+        prio: i32,
+        tag: *const core::ffi::c_char,
+        text: *const core::ffi::c_char,
+    ) -> i32;
+}
+
+struct MmapReadOnly {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl MmapReadOnly {
+    fn map_file(f: &File) -> Option<Self> {
+        let len = f.metadata().ok()?.len() as usize;
+        if len == 0 {
+            return None;
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                core::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                f.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return None;
+        }
+        unsafe {
+            libc::madvise(ptr, len, libc::MADV_SEQUENTIAL);
+        }
+        Some(Self {
+            ptr: ptr as *mut u8,
+            len,
+        })
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+impl Drop for MmapReadOnly {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() && self.len > 0 {
+            unsafe {
+                libc::madvise(self.ptr as *mut _, self.len, libc::MADV_DONTNEED);
+                libc::munmap(self.ptr as *mut _, self.len);
+            }
+        }
+    }
+}
+
+pub fn write_header(w: &mut impl Write, pe_size: u64) -> std::io::Result<()> {
+    let mut hdr = [0u8; 24];
+    hdr[0..8].copy_from_slice(CACHE_MAGIC);
+    hdr[8..12].copy_from_slice(&CACHE_VERSION.to_le_bytes());
+    hdr[12..16].copy_from_slice(&(HELPER_COUNT as u32).to_le_bytes());
+    hdr[16..24].copy_from_slice(&pe_size.to_le_bytes());
+    w.write_all(&hdr)
+}
+
+pub fn write_record(
+    w: &mut impl Write,
+    va: u64,
+    flags: u32,
+    unpatched: &CompiledCode,
+) -> std::io::Result<u64> {
+    let cap = 28
+        + unpatched.relocs.len() * 8
+        + unpatched.direct_branches.len() * 12
+        + unpatched.bytes.len();
+    let mut buf = Vec::with_capacity(cap);
+    buf.extend_from_slice(&RECORD_MAGIC.to_le_bytes());
+    buf.extend_from_slice(&va.to_le_bytes());
+    buf.extend_from_slice(&flags.to_le_bytes());
+    buf.extend_from_slice(&(unpatched.bytes.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&(unpatched.relocs.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&(unpatched.direct_branches.len() as u32).to_le_bytes());
+    for &(off, id) in &unpatched.relocs {
+        buf.extend_from_slice(&off.to_le_bytes());
+        buf.extend_from_slice(&id.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+    }
+    for &(off, target_va, is_tail) in &unpatched.direct_branches {
+        let off_kind = (off & 0x7FFF_FFFF) | if is_tail { 0x8000_0000 } else { 0 };
+        buf.extend_from_slice(&off_kind.to_le_bytes());
+        buf.extend_from_slice(&target_va.to_le_bytes());
+    }
+    buf.extend_from_slice(&unpatched.bytes);
+    w.write_all(&buf)?;
+    Ok(buf.len() as u64)
+}
+
+/// Streaming writer for large ASLR-safe relocatable ARM64 AOT bundles.
 pub struct AotBundleWriter {
     tmp_path: PathBuf,
     final_path: PathBuf,
@@ -38,12 +145,7 @@ impl AotBundleWriter {
         let tmp_path = out_path.with_extension("bin.tmp");
         let file = File::create(&tmp_path)?;
         let mut writer = BufWriter::with_capacity(4 * 1024 * 1024, file);
-        let mut hdr = [0u8; 24];
-        hdr[0..8].copy_from_slice(CACHE_MAGIC);
-        hdr[8..12].copy_from_slice(&CACHE_VERSION.to_le_bytes());
-        hdr[12..16].copy_from_slice(&(HELPER_COUNT as u32).to_le_bytes());
-        hdr[16..24].copy_from_slice(&pe_size.to_le_bytes());
-        writer.write_all(&hdr)?;
+        write_header(&mut writer, pe_size)?;
         Ok(Self {
             tmp_path,
             final_path: out_path.to_path_buf(),
@@ -54,21 +156,8 @@ impl AotBundleWriter {
     }
 
     pub fn write_record(&mut self, va: u64, flags: u32, compiled: &CompiledCode) -> std::io::Result<()> {
-        let mut rh = [0u8; 24];
-        rh[0..4].copy_from_slice(&RECORD_MAGIC.to_le_bytes());
-        rh[4..12].copy_from_slice(&va.to_le_bytes());
-        rh[12..16].copy_from_slice(&flags.to_le_bytes());
-        rh[16..20].copy_from_slice(&(compiled.bytes.len() as u32).to_le_bytes());
-        rh[20..24].copy_from_slice(&(compiled.relocs.len() as u32).to_le_bytes());
-        self.writer.write_all(&rh)?;
-        for &(off, id) in &compiled.relocs {
-            let mut rb = [0u8; 8];
-            rb[0..4].copy_from_slice(&off.to_le_bytes());
-            rb[4..6].copy_from_slice(&id.to_le_bytes());
-            self.writer.write_all(&rb)?;
-        }
-        self.writer.write_all(&compiled.bytes)?;
-        self.total_bytes += 24 + (compiled.relocs.len() as u64) * 8 + (compiled.bytes.len() as u64);
+        let n = write_record(&mut self.writer, va, flags, compiled)?;
+        self.total_bytes += n;
         self.record_count += 1;
         Ok(())
     }
@@ -81,7 +170,6 @@ impl AotBundleWriter {
     }
 }
 
-/// Write a complete ASLR-safe relocatable ARM64 AOT bundle in one call.
 pub fn write_aot_bundle(
     out_path: &Path,
     pe_size: u64,
@@ -95,103 +183,197 @@ pub fn write_aot_bundle(
     Ok(bytes)
 }
 
-fn load_cache_file(
-    path: &Path,
+#[allow(dead_code)]
+struct ParsedRec {
+    src_idx: usize,
+    va: u64,
+    flags: u32,
+    relocs_off: usize,
+    reloc_count: usize,
+    branches_off: usize,
+    branch_count: usize,
+    code_off: usize,
+    code_len: usize,
+    slab_off: usize,
+}
+
+fn parse_bundle_records(raw: &[u8], pe_size: u64, src_idx: usize, out: &mut Vec<ParsedRec>) -> (bool, u64) {
+    if raw.len() < 24
+        || &raw[0..8] != CACHE_MAGIC
+        || u32::from_le_bytes(raw[8..12].try_into().unwrap()) != CACHE_VERSION
+        || u32::from_le_bytes(raw[12..16].try_into().unwrap()) != HELPER_COUNT as u32
+        || u64::from_le_bytes(raw[16..24].try_into().unwrap()) != pe_size
+    {
+        return (false, 0);
+    }
+    let mut pos = 24usize;
+    while pos + 28 <= raw.len() {
+        let rmagic = u32::from_le_bytes(raw[pos..pos + 4].try_into().unwrap());
+        if rmagic != RECORD_MAGIC {
+            break;
+        }
+        let va = u64::from_le_bytes(raw[pos + 4..pos + 12].try_into().unwrap());
+        let flags = u32::from_le_bytes(raw[pos + 12..pos + 16].try_into().unwrap());
+        let code_len = u32::from_le_bytes(raw[pos + 16..pos + 20].try_into().unwrap()) as usize;
+        let reloc_count = u32::from_le_bytes(raw[pos + 20..pos + 24].try_into().unwrap()) as usize;
+        let branch_count = u32::from_le_bytes(raw[pos + 24..pos + 28].try_into().unwrap()) as usize;
+        if code_len == 0 || code_len > 4 * 1024 * 1024 || reloc_count > 65536 || branch_count > 65536 {
+            break;
+        }
+        let relocs_off = pos + 28;
+        let branches_off = relocs_off + reloc_count * 8;
+        let code_off = branches_off + branch_count * 12;
+        let rec_end = code_off + code_len;
+        if rec_end > raw.len() {
+            break;
+        }
+        out.push(ParsedRec {
+            src_idx,
+            va,
+            flags,
+            relocs_off,
+            reloc_count,
+            branches_off,
+            branch_count,
+            code_off,
+            code_len,
+            slab_off: 0,
+        });
+        pos = rec_end;
+    }
+    (true, pos as u64)
+}
+
+/// Load one or more `KCD2JT01` v2 bundles into a single VA-sorted contiguous RX slab
+/// with full Pass-2 direct ARM64 `BL`/`B` call chaining.
+/// Returns `(loaded_count, direct_patched, direct_total)`.
+pub fn load_bundles(
+    sources: &[&[u8]],
     pe_size: u64,
     arena: &WxArena,
     nt_table: &CodeTable,
-) -> (bool, usize, u64) {
-    let mut loaded = 0usize;
-    let mut valid_len = 0u64;
-    let mut header_ok = false;
+) -> (usize, usize, usize) {
+    let mut recs: Vec<ParsedRec> = Vec::new();
+    for (idx, raw) in sources.iter().enumerate() {
+        let _ = parse_bundle_records(raw, pe_size, idx, &mut recs);
+    }
+    if recs.is_empty() {
+        return (0, 0, 0);
+    }
 
-    if let Ok(mut f) = File::open(path) {
-        let mut hdr = [0u8; 24];
-        if f.read_exact(&mut hdr).is_ok()
-            && &hdr[0..8] == CACHE_MAGIC
-            && u32::from_le_bytes(hdr[8..12].try_into().unwrap()) == CACHE_VERSION
-            && u32::from_le_bytes(hdr[12..16].try_into().unwrap()) == HELPER_COUNT as u32
-            && u64::from_le_bytes(hdr[16..24].try_into().unwrap()) == pe_size
-        {
-            header_ok = true;
-            valid_len = 24;
-            let mut rec_hdr = [0u8; 24];
-            // Batch-emit in ~16 MiB chunks to bound peak RAM while keeping mprotect count minimal.
-            let mut pending_meta: Vec<(u64, u32)> = Vec::new();
-            let mut pending_code: Vec<Vec<u8>> = Vec::new();
-            let mut pending_bytes = 0usize;
-            let flush_batch = |meta: &mut Vec<(u64, u32)>,
-                               code: &mut Vec<Vec<u8>>,
-                               bytes: &mut usize,
-                               loaded: &mut usize| -> bool {
-                if code.is_empty() {
-                    return true;
+    // Sort by guest VA for I-cache/iTLB locality and ±128 MiB ARM64 BL/B range.
+    recs.sort_by_key(|r| r.va);
+    if recs.len() > 1 {
+        let mut w = 0usize;
+        for i in 0..recs.len() {
+            if i + 1 < recs.len() && recs[i].va == recs[i + 1].va {
+                continue;
+            }
+            if w != i {
+                recs.swap(w, i);
+            }
+            w += 1;
+        }
+        recs.truncate(w);
+    }
+    let mut total_slab_bytes = 0usize;
+    for rec in &mut recs {
+        rec.slab_off = total_slab_bytes;
+        total_slab_bytes += (rec.code_len + 15) & !15;
+    }
+
+    let mut loaded = 0usize;
+    #[allow(unused_mut)]
+    let mut direct_patched = 0usize;
+    #[allow(unused_mut)]
+    let mut direct_total = 0usize;
+
+    if total_slab_bytes > 0 {
+        if let Ok((slab_base, slab_len)) = arena.alloc_rw_batch(total_slab_bytes) {
+            let mut dynarec_map: HashMap<u64, usize> = HashMap::with_capacity(recs.len());
+            let mut relocs_tmp: Vec<(u32, u16)> = Vec::new();
+            let mut ok_count = 0usize;
+
+            // Pass 1: copy all functions 16-byte aligned into contiguous RW slab & populate CodeTable.
+            let dynarec_ok = crate::arm64_dynarec::dynarec_enter_fn().is_some();
+            for rec in &recs {
+                let is_dynarec = (rec.flags & FLAG_DYNAREC) != 0;
+                if is_dynarec && !dynarec_ok {
+                    continue;
                 }
-                let slices: Vec<&[u8]> = code.iter().map(|v| v.as_slice()).collect();
-                let Ok(ptrs) = arena.emit_batch(&slices) else {
-                    return false;
+                let raw = sources[rec.src_idx];
+                let dst_ptr = unsafe { slab_base.add(rec.slab_off) };
+                let dst_slice = unsafe { core::slice::from_raw_parts_mut(dst_ptr, rec.code_len) };
+                dst_slice.copy_from_slice(&raw[rec.code_off..rec.code_off + rec.code_len]);
+                if rec.reloc_count > 0 {
+                    relocs_tmp.clear();
+                    for i in 0..rec.reloc_count {
+                        let ro = rec.relocs_off + i * 8;
+                        let off = u32::from_le_bytes(raw[ro..ro + 4].try_into().unwrap());
+                        let id = u16::from_le_bytes(raw[ro + 4..ro + 6].try_into().unwrap());
+                        relocs_tmp.push((off, id));
+                    }
+                    if patch_relocs(dst_slice, &relocs_tmp).is_err() {
+                        continue;
+                    }
+                }
+                let func: SeNtFn64 = unsafe { core::mem::transmute(dst_ptr as *const u8) };
+                let has_eh = (rec.flags & FLAG_EH) != 0;
+                let tags = if is_dynarec {
+                    dynarec_map.insert(rec.va, dst_ptr as usize);
+                    0
+                } else if has_eh {
+                    TAG_EH
+                } else {
+                    TAG_C_ABI
                 };
-                for ((va, flags), ptr) in meta.drain(..).zip(ptrs.into_iter()) {
-                    let func: SeNtFn64 = unsafe { core::mem::transmute(ptr) };
-                    let has_eh = (flags & FLAG_EH) != 0;
-                    nt_table.insert_tagged(va, func, has_eh);
-                    *loaded += 1;
-                }
-                code.clear();
-                *bytes = 0;
-                true
-            };
-            while f.read_exact(&mut rec_hdr).is_ok() {
-                let rmagic = u32::from_le_bytes(rec_hdr[0..4].try_into().unwrap());
-                if rmagic != RECORD_MAGIC {
-                    break;
-                }
-                let va = u64::from_le_bytes(rec_hdr[4..12].try_into().unwrap());
-                let flags = u32::from_le_bytes(rec_hdr[12..16].try_into().unwrap());
-                let code_len = u32::from_le_bytes(rec_hdr[16..20].try_into().unwrap()) as usize;
-                let reloc_count = u32::from_le_bytes(rec_hdr[20..24].try_into().unwrap()) as usize;
-                if code_len == 0 || code_len > 4 * 1024 * 1024 || reloc_count > 65536 {
-                    break;
-                }
-                let mut rel_buf = vec![0u8; reloc_count * 8];
-                if f.read_exact(&mut rel_buf).is_err() {
-                    break;
-                }
-                let mut code_buf = vec![0u8; code_len];
-                if f.read_exact(&mut code_buf).is_err() {
-                    break;
-                }
-                let mut relocs = Vec::with_capacity(reloc_count);
-                for i in 0..reloc_count {
-                    let off = u32::from_le_bytes(rel_buf[i * 8..i * 8 + 4].try_into().unwrap());
-                    let id = u16::from_le_bytes(rel_buf[i * 8 + 4..i * 8 + 6].try_into().unwrap());
-                    relocs.push((off, id));
-                }
-                if patch_relocs(&mut code_buf, &relocs).is_err() {
-                    break;
-                }
-                pending_bytes += code_buf.len();
-                pending_meta.push((va, flags));
-                pending_code.push(code_buf);
-                valid_len += 24 + (reloc_count as u64) * 8 + (code_len as u64);
-                if pending_bytes >= 16 * 1024 * 1024 {
-                    if !flush_batch(&mut pending_meta, &mut pending_code, &mut pending_bytes, &mut loaded) {
-                        return (false, loaded, 0);
+                nt_table.insert_tagged(rec.va, func, tags);
+                ok_count += 1;
+            }
+
+            // Pass 2: direct PC-relative ARM64 `BL`/`B` call chaining across ALL Dynarec functions.
+            #[cfg(target_arch = "aarch64")]
+            {
+                for rec in &recs {
+                    if (rec.flags & FLAG_DYNAREC) == 0 || rec.branch_count == 0 {
+                        continue;
+                    }
+                    let raw = sources[rec.src_idx];
+                    let dst_ptr = unsafe { slab_base.add(rec.slab_off) };
+                    let dst_slice = unsafe { core::slice::from_raw_parts_mut(dst_ptr, rec.code_len) };
+                    for i in 0..rec.branch_count {
+                        let bo = rec.branches_off + i * 12;
+                        let off_kind = u32::from_le_bytes(raw[bo..bo + 4].try_into().unwrap());
+                        let target_va = u64::from_le_bytes(raw[bo + 4..bo + 12].try_into().unwrap());
+                        let patch_off = (off_kind & 0x7FFF_FFFF) as usize;
+                        let is_tail = (off_kind & 0x8000_0000) != 0;
+                        direct_total += 1;
+                        if let Some(&target_host) = dynarec_map.get(&target_va) {
+                            let patch_host = (dst_ptr as usize) + patch_off;
+                            if patch_arm64_direct_branch(
+                                dst_slice,
+                                patch_off,
+                                patch_host,
+                                target_host,
+                                is_tail,
+                            ) {
+                                direct_patched += 1;
+                            }
+                        }
                     }
                 }
             }
-            if !flush_batch(&mut pending_meta, &mut pending_code, &mut pending_bytes, &mut loaded) {
-                return (false, loaded, 0);
+
+            if arena.seal_rx(slab_base, slab_len).is_ok() {
+                loaded = ok_count;
             }
         }
     }
-    (header_ok, loaded, valid_len)
+    (loaded, direct_patched, direct_total)
 }
 
 /// Find the highest-capability compatible bundled AOT file in `dir`:
 /// `kcd2jit-v{CACHE_VERSION}-{arch}-aot-c{aot_caps}-t{tso}-{pe_sha16}.bin`
-/// where `(aot_caps & host_caps) == aot_caps` (so portable `c0` bundles load on all ARM64 devices,
-/// while `c7` bundles load on LSE+FP16+DotProd devices and fall back cleanly on older CPUs).
 pub fn find_compatible_aot_bundle(
     dir: &Path,
     arch: &str,
@@ -212,7 +394,11 @@ pub fn find_compatible_aot_bundle(
             let mid = &s[prefix.len()..s.len() - suffix.len()];
             let Ok(aot_caps) = mid.parse::<u32>() else { continue };
             if (aot_caps & host_caps) == aot_caps {
-                if best.as_ref().map(|(c, _)| aot_caps.count_ones() >= c.count_ones()).unwrap_or(true) {
+                if best
+                    .as_ref()
+                    .map(|(c, _)| aot_caps.count_ones() >= c.count_ones())
+                    .unwrap_or(true)
+                {
                     best = Some((aot_caps, entry.path()));
                 }
             }
@@ -242,16 +428,29 @@ pub fn try_load_aot_for_image(
     let caps = host_arm64_caps();
     let tso = arm_tso_mode();
     if let Some(aot_path) = find_compatible_aot_bundle(&dir, arch, caps, tso, pe_sha16) {
-        let (_, n, bytes) = load_cache_file(&aot_path, pe_size, arena, nt_table);
-        if n > 0 {
-            eprintln!(
-                "[jit] aot dll bundle path={} loaded={} bytes={}",
-                aot_path.display(),
-                n,
-                bytes
-            );
+        if let Ok(f) = File::open(&aot_path) {
+            if let Some(mm) = MmapReadOnly::map_file(&f) {
+                let (n, dp, dt) = load_bundles(&[mm.as_slice()], pe_size, arena, nt_table);
+                if n > 0 {
+                    let msg = format!(
+                        "[jit] aot dll bundle path={} loaded={} direct_patched={}/{}",
+                        aot_path.display(),
+                        n,
+                        dp,
+                        dt
+                    );
+                    eprintln!("{msg}");
+                    #[cfg(target_os = "android")]
+                    unsafe {
+                        let tag = b"KCD2JIT\0".as_ptr() as *const core::ffi::c_char;
+                        if let Ok(cmsg) = std::ffi::CString::new(msg.as_str()) {
+                            __android_log_write(4, tag, cmsg.as_ptr());
+                        }
+                    }
+                }
+                return n;
+            }
         }
-        return n;
     }
     0
 }
@@ -285,7 +484,8 @@ impl DiskCache {
         };
         let caps = host_arm64_caps();
         let tso = arm_tso_mode();
-        // Remove stale older-version cache files so upgrades don't leave hundreds of MB behind.
+
+        // Remove stale older-version cache files so upgrades never leave hundreds of MB behind.
         if let Ok(entries) = fs::read_dir(&dir) {
             let cur_prefix = format!("kcd2jit-v{CACHE_VERSION}-");
             for entry in entries.flatten() {
@@ -298,26 +498,40 @@ impl DiskCache {
             }
         }
 
-        // 1. Load optional read-only Self-Build AOT bundle first (if seeded from APK assets/aot/).
-        let aot_loaded = if let Some(aot_path) = find_compatible_aot_bundle(&dir, arch, caps, tso, pe_sha16) {
-            let (_, n, bytes) = load_cache_file(&aot_path, pe_size, arena, nt_table);
-            if n > 0 {
-                eprintln!(
-                    "[jit] aot bundle path={} loaded={} bytes={}",
-                    aot_path.display(),
-                    n,
-                    bytes
-                );
-            }
-            n
-        } else {
-            0
-        };
+        let aot_mmap = find_compatible_aot_bundle(&dir, arch, caps, tso, pe_sha16)
+            .and_then(|p| File::open(p).ok())
+            .and_then(|f| MmapReadOnly::map_file(&f));
 
-        // 2. Load mutable Lazy-JIT cache on top (any unharvested functions append here).
-        let path = dir.join(format!("kcd2jit-v{CACHE_VERSION}-{arch}-c{caps}-t{tso}-{pe_sha16}.bin"));
-        let (header_ok, jit_loaded, valid_len) = load_cache_file(&path, pe_size, arena, nt_table);
-        let loaded = aot_loaded + jit_loaded;
+        let path = dir.join(format!(
+            "kcd2jit-v{CACHE_VERSION}-{arch}-c{caps}-t{tso}-{pe_sha16}.bin"
+        ));
+        let mut header_ok = false;
+        let mut valid_len = 0u64;
+        let mut disk_mmap: Option<MmapReadOnly> = None;
+        if let Ok(f) = File::open(&path) {
+            if let Some(mm) = MmapReadOnly::map_file(&f) {
+                let mut tmp = Vec::new();
+                let (ok, vlen) = parse_bundle_records(mm.as_slice(), pe_size, 0, &mut tmp);
+                header_ok = ok;
+                valid_len = vlen;
+                if ok {
+                    disk_mmap = Some(mm);
+                }
+            }
+        }
+
+        let mut sources: Vec<&[u8]> = Vec::new();
+        let aot_bytes = aot_mmap.as_ref().map(|m| m.as_slice().len()).unwrap_or(0);
+        if let Some(ref am) = aot_mmap {
+            sources.push(am.as_slice());
+        }
+        if let Some(ref dm) = disk_mmap {
+            sources.push(dm.as_slice());
+        }
+
+        let (loaded, direct_patched, direct_total) = load_bundles(&sources, pe_size, arena, nt_table);
+        drop(disk_mmap);
+        drop(aot_mmap);
 
         let writer = if header_ok {
             let mut f = OpenOptions::new().read(true).write(true).open(&path).ok();
@@ -334,24 +548,25 @@ impl DiskCache {
                 .open(&path)
                 .ok();
             if let Some(ref mut file) = f {
-                let mut hdr = [0u8; 24];
-                hdr[0..8].copy_from_slice(CACHE_MAGIC);
-                hdr[8..12].copy_from_slice(&CACHE_VERSION.to_le_bytes());
-                hdr[12..16].copy_from_slice(&(HELPER_COUNT as u32).to_le_bytes());
-                hdr[16..24].copy_from_slice(&pe_size.to_le_bytes());
-                if file.write_all(&hdr).is_err() {
+                if write_header(file, pe_size).is_err() {
                     f = None;
                 }
             }
             f
         };
 
-        eprintln!(
-            "[jit] cache path={} loaded={} bytes={}",
-            path.display(),
-            loaded,
-            valid_len
+        let msg = format!(
+            "[jit] cache v{CACHE_VERSION} path={} aot_bytes={aot_bytes} loaded={loaded} disk_bytes={valid_len} direct_patched={direct_patched}/{direct_total}",
+            path.display()
         );
+        eprintln!("{msg}");
+        #[cfg(target_os = "android")]
+        unsafe {
+            let tag = b"KCD2JIT\0".as_ptr() as *const core::ffi::c_char;
+            if let Ok(cmsg) = std::ffi::CString::new(msg.as_str()) {
+                __android_log_write(4, tag, cmsg.as_ptr());
+            }
+        }
 
         (
             Some(Self {
@@ -369,19 +584,7 @@ impl DiskCache {
         let Some(ref mut f) = *guard else {
             return;
         };
-        let mut buf = Vec::with_capacity(24 + unpatched.relocs.len() * 8 + unpatched.bytes.len());
-        buf.extend_from_slice(&RECORD_MAGIC.to_le_bytes());
-        buf.extend_from_slice(&va.to_le_bytes());
-        buf.extend_from_slice(&flags.to_le_bytes());
-        buf.extend_from_slice(&(unpatched.bytes.len() as u32).to_le_bytes());
-        buf.extend_from_slice(&(unpatched.relocs.len() as u32).to_le_bytes());
-        for &(off, id) in &unpatched.relocs {
-            buf.extend_from_slice(&off.to_le_bytes());
-            buf.extend_from_slice(&id.to_le_bytes());
-            buf.extend_from_slice(&0u16.to_le_bytes());
-        }
-        buf.extend_from_slice(&unpatched.bytes);
-        if f.write_all(&buf).is_err() {
+        if write_record(f, va, flags, unpatched).is_err() {
             *guard = None;
         }
     }
@@ -398,7 +601,7 @@ mod tests {
 
     #[test]
     fn aot_bundle_caps_compat_and_lazy_overlay() {
-        let dir = std::env::temp_dir().join(format!("re2_aot_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kcd2_aot_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -415,9 +618,9 @@ mod tests {
         let mk_dummy = || CompiledCode {
             bytes: vec![0xC3, 0x90, 0x90, 0x90],
             relocs: vec![],
+            direct_branches: vec![],
         };
 
-        // Portable c0 AOT bundle matches any host_caps (0, 1, 7, ...)
         let aot_c0 = dir.join(format!("kcd2jit-v{CACHE_VERSION}-{arch}-aot-c0-t{tso}-{sha16}.bin"));
         let written = write_aot_bundle(
             &aot_c0,
@@ -427,7 +630,6 @@ mod tests {
         .unwrap();
         assert!(written > 24);
 
-        // Caps compatibility logic: c7 requires host_caps & 7 == 7, c0 matches any host_caps
         let aot_c7 = dir.join(format!("kcd2jit-v{CACHE_VERSION}-{arch}-aot-c7-t{tso}-{sha16}.bin"));
         write_aot_bundle(&aot_c7, pe_size, &[(0x14000_3000, 0, mk_dummy())]).unwrap();
         assert_eq!(find_compatible_aot_bundle(&dir, arch, 0, tso, sha16), Some(aot_c0.clone()));
@@ -439,9 +641,8 @@ mod tests {
         let (dc, loaded) = DiskCache::open_and_load(dir.to_str().unwrap(), sha16, pe_size, &arena, &table);
         assert!(dc.is_some());
         assert_eq!(loaded, 2);
-        assert_eq!(table.get_tagged(0x14000_1000).map(|(_, eh)| eh), Some(false));
-        assert_eq!(table.get_tagged(0x14000_2000).map(|(_, eh)| eh), Some(true));
-        // Appending a new Lazy-JIT function writes to mutable cache, not AOT bundle
+        assert_eq!(table.get_tagged(0x14000_1000).map(|(_, t)| t), Some(TAG_C_ABI));
+        assert_eq!(table.get_tagged(0x14000_2000).map(|(_, t)| t), Some(TAG_EH));
         let aot_len_before = fs::metadata(&aot_c0).unwrap().len();
         dc.as_ref().unwrap().append(0x14000_4000, 0, &mk_dummy());
         assert_eq!(fs::metadata(&aot_c0).unwrap().len(), aot_len_before);

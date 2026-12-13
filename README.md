@@ -22,7 +22,7 @@ An independent, 100% clean-room Android (`arm64-v8a`) compatibility runtime and 
 
 ## Architecture
 
-- **Clean-Room x86-64 → ARM64 Engine (`jit/`):** Powered by `iced-x86` + Cranelift (`cranelift-codegen`), supporting **both**:
+- **Clean-Room x86-64 → ARM64 Engine (`jit/`):** Register-pinned direct ARM64 Dynarec (~81–85% live function coverage with Pass-2 VA-sorted hardware `BL`/`B` branch chaining, pinned `GS_REG` TEB/TLS, and Smart ARM64 TSO) paired with `iced-x86` + Cranelift (`cranelift-codegen`) fallback (`kcd2jit-v5`), supporting **both**:
   1. **Prebuilt Clean-Room Lazy-JIT APK** (zero lifted game symbols, ready to install from GitHub Releases; compiles x86-64 functions on-device and persists them in `jit_cache/` across launches).
   2. **Reproducible Self-Build AOT Path** (`./build.sh --aot "/path/to/KingdomComeDeliverance2"`): compiles your own PC copy's `WHGame.dll` & engine DLLs ahead-of-time into native ARM64 machine code bundled into your private local APK, with automatic Lazy-JIT fallback for any unharvested functions.
 - **Direct3D 12 → Vulkan (`gfx/` + `vkd3d-proton`):** Custom DXGI 1.6 / D3D12 Win64 ABI bridge over Android `arm64-v8a` `vkd3d-proton`, with persistent DXIL→SPIR-V shader cache (`vkd3d_cache/`) and pure `clock_nanosleep` frame pacing (`30 | 45 | 60 | Uncapped`).
@@ -42,7 +42,7 @@ An independent, 100% clean-room Android (`arm64-v8a`) compatibility runtime and 
 
 ## Option 1: Install Prebuilt Clean-Room Lazy-JIT APK (No PC Build Required)
 
-1. Download `KingdomComeDeliverance2-Android-Lazy-0.1.1.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
+1. Download `KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
 2. Install the APK on your Android `arm64-v8a` device (Android 10+ / API 29+, **12 GB+ RAM strongly recommended**, 24 GB ideal; ~95 GB free internal or microSD storage).
 3. Open **Kingdom Come: Deliverance II** and supply your own PC installation (~90 GB, containing `Bin/Win64MasterMasterSteamPGO/KingdomCome.exe`, `WHGame.dll`, `Bin/Win64Shared/`, `Engine/`, `Data/`, `Localization/`):
    - **Choose Folder** (Android SAF folder picker),
@@ -77,13 +77,13 @@ cd kingdom-come-deliverance-2-android
 ```
 
 The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
-- `out/KingdomComeDeliverance2-Android-AOT-0.1.1.apk` (private local build — do not redistribute)
-- `out/KingdomComeDeliverance2-Android-Lazy-0.1.1.apk` (clean-room build)
+- `out/KingdomComeDeliverance2-Android-AOT-0.2.0.apk` (private local build — do not redistribute)
+- `out/KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (clean-room build)
 
 ### Optional AOT Tuning Flags
 - `--caps 0` *(default)*: Baseline ARMv8.0-A compatibility (works on all 64-bit Android devices).
 - `--caps 7`: Enable ARMv8.2+ features for modern Snapdragon 8 Gen 2/3/Elite SoCs.
-- `--tso 3` *(default)*: Smart TSO memory ordering (recommended balance of safety and speed).
+- `--tso 1` *(default in v0.2.0)*: Smart TSO memory ordering (barrier-free stack/TEB/`.rdata`, `LDAR`/`STLR` on writable globals & lock-free sync).
 
 ---
 
@@ -92,7 +92,9 @@ The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
 - **SoC / GPU:** Qualcomm Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite (Adreno 740 / 750 / 830 with `DD-Turnip-Emu` or System Vulkan).
 - **RAM:** **16–24 GB RAM** recommended (CryEngine's Kutná Hora / Suchdol map + DX12 heaps + JIT cache peaks around ~6–9 GB PSS on mobile). 8 GB devices will likely be terminated by Android's `lmkd` during open-world loading.
 - **Storage:** ~95 GB free space (microSD supported natively via `getExternalFilesDirs`).
-- **Default Mobile Settings:** `720p (1280px)`, `Low` preset, `30 FPS` cap (pure `clock_nanosleep` pacing, 4 logical CPUs reported to keep thermals low).
+- **Default Mobile Settings & Verified v0.2.0 Performance (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
+  - Default `720p (1280×720)`, `Low`, `30 FPS` cap (or `600p (1066×600)` / `540p (960×540)` for higher frame rates).
+  - Live 3D open-world Trosecko (warm `kcd2jit-v5`): **`44.93 FPS`** (`p50 = 16.7 ms` 60-FPS median, `max = 33.3 ms`) at `540p Low`, **`35.5–41.1 FPS`** (`p50 = 16.7–33.3 ms`) at `720p Low` — **more than 2× faster than v0.1.1 (`20.23 FPS`)** — while Main Menu CPU temps dropped from `105.4 °C` to `64.1 °C` (`-41.3 °C`) after eliminating idle spin-waits.
 
 ---
 

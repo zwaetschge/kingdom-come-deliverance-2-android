@@ -64,14 +64,17 @@ struct SeCpu {
     uint64_t return_prediction_misses;
     void    *region_gate;
     size_t  *region_count_shared;
+    uint64_t fs_base;
+    void    *syscall_fn;
 };
 
-_Static_assert(sizeof(SeCpu) == 6704, "SeCpu size mismatch with jit/src/cpu.rs");
+_Static_assert(sizeof(SeCpu) == 6720, "SeCpu size mismatch with jit/src/cpu.rs");
 _Static_assert(offsetof(SeCpu, rip) == 128, "SeCpu.rip offset mismatch");
 _Static_assert(offsetof(SeCpu, xmm) == 152, "SeCpu.xmm offset mismatch");
 _Static_assert(offsetof(SeCpu, dispatch) == 448, "SeCpu.dispatch offset mismatch");
 _Static_assert(offsetof(SeCpu, gs_base) == 464, "SeCpu.gs_base offset mismatch");
 _Static_assert(offsetof(SeCpu, mxcsr) == 500, "SeCpu.mxcsr offset mismatch");
+_Static_assert(offsetof(SeCpu, fs_base) == 6704, "SeCpu.fs_base offset mismatch");
 
 /* Rust exports from jit/src/lib.rs */
 extern void w64_jit_set_eh_hook(void *eh_call_fn);

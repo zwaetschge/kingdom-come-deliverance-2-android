@@ -289,10 +289,10 @@ pub fn host_arm64_caps() -> u32 {
 
 /// ARM64 x86-TSO memory ordering mode (`SE64_JIT_TSO`):
 ///   0 = Off (only explicit LOCK / XCHG [mem] / FENCE / PAUSE)
-///   1 = Smart TSO: writable RIP globals + sync functions
+///   1 = Smart TSO (default on aarch64): writable RIP globals + sync functions
 ///       (LOCK/XCHG/CMPXCHG/PAUSE/FENCE) + invariant spin-wait loops
 ///   2 = Smart TSO + Store-Release (`STLR`) on all non-RSP stores
-///   3 = Full Strict TSO (default on aarch64: `LDAR`/`STLR` on all non-RSP, non-RO loads & stores)
+///   3 = Full Strict TSO (`LDAR`/`STLR` on all non-RSP, non-RO loads & stores)
 /// Legacy `SE64_JIT_STRICT_TSO=0|1` is honoured if `SE64_JIT_TSO` is unset.
 pub fn arm_tso_mode() -> u32 {
     static MODE: OnceLock<u32> = OnceLock::new();
@@ -305,8 +305,27 @@ pub fn arm_tso_mode() -> u32 {
         if let Ok(v) = std::env::var("SE64_JIT_STRICT_TSO") {
             return if v == "0" { 0 } else { 3 };
         }
-        if cfg!(target_arch = "aarch64") { 3 } else { 0 }
+        if cfg!(target_arch = "aarch64") { 1 } else { 0 }
     })
+}
+
+/// True when running on an AArch64 host with ARMv8.1 FEAT_LSE (`CASAL`/`LDADDAL`/`SWPAL`).
+pub fn aarch64_has_lse() -> bool {
+    (host_arm64_caps() & 1) != 0
+}
+
+/// Decide whether a Dynarec-compiled function should emit ARM64 `LDAR`/`STLR` TSO on
+/// non-stack/non-RO/non-TLS memory accesses, respecting `SE64_JIT_TSO` (0..3).
+pub fn function_needs_arm_tso(decoded: &DecodedFunction) -> bool {
+    let mode = arm_tso_mode();
+    if mode == 0 {
+        return false;
+    }
+    if mode >= 3 {
+        return true;
+    }
+    let (is_sync, spin_blocks) = compute_sync_profile(decoded);
+    is_sync || !spin_blocks.is_empty()
 }
 
 /// Identify synchronization functions (containing LOCK/XCHG-mem/CMPXCHG/XADD/PAUSE/FENCE)
@@ -435,11 +454,12 @@ fn compute_sync_profile(decoded: &DecodedFunction) -> (bool, HashSet<u64>) {
 /// In NT mode (`identity_mem == true`), Win64 ABI marks arithmetic flags volatile across
 /// `CALL` and `RET`, eliminating dead flag computations in function epilogues (`add rsp, N; ret`)
 /// and before calls (`sub rsp, N; call`) while keeping `TAIL`/indirect/barriers conservative.
-fn compute_live_flags(
+pub(crate) fn compute_live_flags_detailed(
+    pe: Option<&crate::decoder::MappedPe>,
     decoded: &DecodedFunction,
     stop_pc: u64,
     identity_mem: bool,
-) -> HashMap<u64, u32> {
+) -> (HashMap<u64, u32>, HashMap<u64, u32>) {
     let mut starts: Vec<u64> = decoded.block_starts.iter().copied()
         .filter(|s| decoded.instructions.contains_key(s))
         .collect();
@@ -506,6 +526,10 @@ fn compute_live_flags(
                     if blk_map.contains_key(&t) {
                         succ[0] = Some(t);
                         exits_conservatively = false;
+                    } else if identity_mem && pe.map_or(false, |p| p.is_standalone_func_entry(t)) {
+                        // Win64 ABI tail-call to a standalone function entry (not an MSVC PGO split chunk
+                        // or mid-function cold->hot return): arithmetic RFLAGS are caller-clobbered.
+                        exits_conservatively = false;
                     }
                     break;
                 }
@@ -526,7 +550,17 @@ fn compute_live_flags(
                 FlowControl::Interrupt if ins.mnemonic() == Mnemonic::Int3 => {
                     pc = ins.next_ip();
                 }
-                FlowControl::IndirectBranch | FlowControl::Exception
+                FlowControl::IndirectBranch => {
+                    // Win64 IAT thunk (`jmp [rip + disp]`) or C++ vtable tail-call (`jmp [reg + disp]`,
+                    // no index register): standard function tail-call -> RFLAGS are not live across it.
+                    let is_tail_thunk = identity_mem
+                        && ins.mnemonic() == Mnemonic::Jmp
+                        && ins.op0_kind() == OpKind::Memory
+                        && ins.memory_index() == Register::None;
+                    exits_conservatively = !is_tail_thunk;
+                    break;
+                }
+                FlowControl::Exception
                 | FlowControl::Interrupt | FlowControl::XbeginXabortXend => {
                     exits_conservatively = true;
                     break;
@@ -585,9 +619,11 @@ fn compute_live_flags(
         }
     }
 
-    // Per-instruction live-after mask.
+    // Per-instruction live-after mask + per-block live-in mask.
     let mut result = HashMap::with_capacity(decoded.instructions.len());
+    let mut blk_live_in = HashMap::with_capacity(starts.len());
     for (i, blk) in blks.iter().enumerate() {
+        blk_live_in.insert(starts[i], live_in[i]);
         let mut live = live_out[i];
         for &ipc in blk.pcs.iter().rev() {
             let ins = &decoded.instructions[&ipc];
@@ -604,16 +640,48 @@ fn compute_live_flags(
             }
         }
     }
-    result
+    (result, blk_live_in)
+}
+
+fn compute_live_flags(
+    decoded: &DecodedFunction,
+    stop_pc: u64,
+    identity_mem: bool,
+) -> HashMap<u64, u32> {
+    compute_live_flags_detailed(None, decoded, stop_pc, identity_mem).0
 }
 
 /// Relocatable compiled native machine code for a single guest function.
 /// Every external helper call is recorded as an exact 8-byte `Reloc::Abs8` slot
 /// so cached bytes on disk can be reloaded across ASLR restarts in O(relocs).
+/// `direct_branches` records ARM64 Dynarec `(byte_off, target_va, is_tail)` sites
+/// eligible for direct PC-relative `BL`/`B` call chaining before pages are sealed `RX`.
 #[derive(Clone, Debug)]
 pub struct CompiledCode {
     pub bytes: Vec<u8>,
     pub relocs: Vec<(u32, u16)>,
+    pub direct_branches: Vec<(u32, u64, bool)>,
+}
+
+/// Patch a single ARM64 `BL`/`B` direct call-chaining site in `code` while writable.
+pub fn patch_arm64_direct_branch(
+    code: &mut [u8],
+    patch_off: usize,
+    patch_host_addr: usize,
+    target_host_addr: usize,
+    is_tail: bool,
+) -> bool {
+    if patch_off + 4 > code.len() {
+        return false;
+    }
+    let delta = (target_host_addr as isize).wrapping_sub(patch_host_addr as isize);
+    if (delta & 3) != 0 || !(-134_217_728..=134_217_724).contains(&delta) {
+        return false;
+    }
+    let imm26 = ((delta >> 2) as u32) & 0x03FF_FFFF;
+    let op = if is_tail { 0x1400_0000u32 } else { 0x9400_0000u32 };
+    code[patch_off..patch_off + 4].copy_from_slice(&(op | imm26).to_le_bytes());
+    true
 }
 
 /// Patch all 8-byte helper slots in `bytes` with current-process helper addresses.
@@ -869,7 +937,7 @@ pub(crate) fn mf_xmm() -> MachMemFlags {
 }
 
 /// Map an iced-x86 GPR to `(reg_index 0..16, width_bytes 1|2|4|8, is_high_byte)`.
-fn gpr_info(reg: Register) -> Option<(usize, u32, bool)> {
+pub(crate) fn gpr_info(reg: Register) -> Option<(usize, u32, bool)> {
     use Register::*;
     Some(match reg {
         RAX => (0, 8, false), EAX => (0, 4, false), AX => (0, 2, false), AL => (0, 1, false), AH => (0, 1, true),
@@ -3926,7 +3994,11 @@ pub fn compile_function_for_isa_with_tso(
         .map(|(off, uref)| (off, ctx.func.params.user_named_funcs()[uref].index as u16))
         .collect();
 
-    Ok(CompiledCode { bytes, relocs })
+    Ok(CompiledCode {
+        bytes,
+        relocs,
+        direct_branches: Vec::new(),
+    })
 }
 
 #[cfg(test)]

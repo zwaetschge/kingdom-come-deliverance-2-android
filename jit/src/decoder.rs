@@ -13,6 +13,8 @@ pub struct MappedPe {
     pub pdata: Vec<(u64, u64)>,
     /// Function start VAs whose `.pdata` unwind info carries UNW_FLAG_EHANDLER or UNW_FLAG_UHANDLER.
     pub eh_funcs: HashSet<u64>,
+    /// Start VAs of `.pdata` entries carrying `UNW_FLAG_CHAININFO` (MSVC shrink-wrap / PGO split chunks).
+    pub chained_chunks: HashSet<u64>,
     /// Sorted non-writable PE section `[lo, hi)` ranges (`.text`, `.rdata`, `.pdata`) — immutable at runtime.
     pub ro_ranges: Vec<(u64, u64)>,
     pub code_lo: u64,
@@ -24,8 +26,9 @@ unsafe impl Sync for MappedPe {}
 impl MappedPe {
     /// Parse PE64 headers directly from the mapped image in memory.
     pub unsafe fn from_memory(base: u64, bytes: *const u8, size: usize) -> Self {
-        let mut pdata = Vec::new();
+        let mut pdata: Vec<(u64, u64)> = Vec::new();
         let mut eh_funcs = HashSet::new();
+        let mut chained_chunks = HashSet::new();
         let mut ro_ranges = Vec::new();
         let mut code_lo = base.saturating_add(0x1000);
         let mut code_hi = base.saturating_add(size as u64);
@@ -45,23 +48,43 @@ impl MappedPe {
                     let exc_sz = u32::from_le_bytes(slice[dd_off + 4..dd_off + 8].try_into().unwrap()) as usize;
                     if exc_rva > 0 && exc_rva + exc_sz <= size {
                         let count = exc_sz / 12;
-                        pdata.reserve(count);
+                        let mut raw_pdata: Vec<(u64, u64, bool)> = Vec::with_capacity(count);
                         for i in 0..count {
                             let off = exc_rva + i * 12;
                             let beg = u32::from_le_bytes(slice[off..off + 4].try_into().unwrap()) as u64;
                             let end = u32::from_le_bytes(slice[off + 4..off + 8].try_into().unwrap()) as u64;
                             let unw = u32::from_le_bytes(slice[off + 8..off + 12].try_into().unwrap()) as usize;
                             if beg < end && (end as usize) <= size {
-                                pdata.push((base + beg, base + end));
+                                let mut is_chained = false;
                                 if unw > 0 && unw < size {
                                     let flags = (slice[unw] >> 3) & 0x1f;
                                     if (flags & 0x03) != 0 {
                                         eh_funcs.insert(base + beg);
                                     }
+                                    if (flags & 0x04) != 0 {
+                                        is_chained = true;
+                                        chained_chunks.insert(base + beg);
+                                    }
                                 }
+                                raw_pdata.push((base + beg, base + end, is_chained));
                             }
                         }
-                        pdata.sort_unstable_by_key(|&(lo, _)| lo);
+                        raw_pdata.sort_unstable_by_key(|&(lo, _, _)| lo);
+                        // Merge contiguous UNW_FLAG_CHAININFO sub-chunks (MSVC shrink-wrapping)
+                        // back into their parent function's [lo, hi) span so split prologues/epilogues
+                        // compile as one contiguous CFG without cross-chunk tail-jumps or flag loss.
+                        pdata.reserve(raw_pdata.len());
+                        for (lo, hi, is_chained) in raw_pdata {
+                            if is_chained {
+                                if let Some(prev) = pdata.last_mut() {
+                                    if prev.1 == lo && hi > prev.1 {
+                                        prev.1 = hi;
+                                        continue;
+                                    }
+                                }
+                            }
+                            pdata.push((lo, hi));
+                        }
                     }
                     // Find executable section bounds
                     let sec_off = opt + opt_size;
@@ -106,6 +129,7 @@ impl MappedPe {
             size,
             pdata,
             eh_funcs,
+            chained_chunks,
             ro_ranges,
             code_lo,
             code_hi,
@@ -120,6 +144,22 @@ impl MappedPe {
     #[inline]
     pub fn is_eh_entry(&self, va: u64) -> bool {
         self.eh_funcs.contains(&va)
+    }
+
+    #[inline]
+    pub fn is_chained_chunk(&self, va: u64) -> bool {
+        self.chained_chunks.contains(&va)
+    }
+
+    /// True iff `va` is the exact start of a standalone (non-chained) `.pdata` function.
+    /// Mid-function targets (e.g. MSVC PGO cold->hot returns) and `UNW_FLAG_CHAININFO`
+    /// split chunks return `false` so live RFLAGS are conservatively preserved across them.
+    #[inline]
+    pub fn is_standalone_func_entry(&self, va: u64) -> bool {
+        if self.chained_chunks.contains(&va) {
+            return false;
+        }
+        self.pdata.binary_search_by_key(&va, |&(lo, _)| lo).is_ok()
     }
 
     /// Return the `.pdata` `[lo, hi)` span containing `va`, if any.

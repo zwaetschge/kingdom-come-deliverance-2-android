@@ -10,8 +10,8 @@ IMAGE="${KCD2_DOCKER_IMAGE:-kcd2-build:1}"
 MODE="lazy"
 GAMEDIR=""
 AOT_CAPS="${KCD2_AOT_CAPS:-0}"
-AOT_TSO="${KCD2_AOT_TSO:-3}"
-VERSION="${KCD2_VERSION:-0.1.1}"
+AOT_TSO="${KCD2_AOT_TSO:-1}"
+VERSION="${KCD2_VERSION:-0.2.0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

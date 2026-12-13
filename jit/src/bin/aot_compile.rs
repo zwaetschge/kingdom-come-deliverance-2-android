@@ -6,10 +6,12 @@
 //! (`kcd2jit-v1-aarch64-aot-c<caps>-t<tso>-<sha16>.bin`) streamed directly to disk (< 2 GB RAM),
 //! and pairs seamlessly with the embedded `kcd2jit-v1` Cranelift Lazy-JIT fallback.
 
-use kcd2jit::cache::{AotBundleWriter, CACHE_VERSION, FLAG_EH};
+use kcd2jit::arm64_dynarec;
+use kcd2jit::cache::{AotBundleWriter, CACHE_VERSION, FLAG_DYNAREC, FLAG_EH};
 use kcd2jit::decoder::{decode_function, MappedPe};
 use kcd2jit::lower::{
-    aarch64_android_isa_with_caps, compile_function_for_isa_with_tso, CompiledCode,
+    aarch64_android_isa_with_caps, compile_function_for_isa_with_tso, function_needs_arm_tso,
+    CompiledCode,
 };
 use kcd2jit::sha256::sha256_hex_prefix;
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,7 +188,7 @@ fn main() {
         .map(|n| n.get())
         .unwrap_or(4);
     let mut caps: u32 = 0;
-    let mut tso: u32 = 3;
+    let mut tso: u32 = 1;
     let mut limit: Option<usize> = None;
     let mut sweep_only = false;
     let mut base_override: Option<u64> = None;
@@ -301,6 +303,7 @@ fn main() {
     let isa = isa_arc.as_ref();
     let next_idx = AtomicUsize::new(0);
     let ok_count = AtomicUsize::new(0);
+    let dyn_count = AtomicUsize::new(0);
     let skip_count = AtomicUsize::new(0);
     let err_hist: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
 
@@ -340,9 +343,31 @@ fn main() {
                                 continue;
                             }
                         };
-                        match compile_function_for_isa_with_tso(&decoded, 0, true, isa, tso) {
-                            Ok(code) => {
-                                let flags = if pe.is_eh_entry(va) { FLAG_EH } else { 0 };
+                        let is_eh = pe.is_eh_entry(va);
+                        let dynarec_res = if !is_eh && (caps & 1) != 0 {
+                            let needs_tso = if tso == 0 {
+                                false
+                            } else if tso >= 3 {
+                                true
+                            } else {
+                                function_needs_arm_tso(&decoded)
+                            };
+                            arm64_dynarec::try_compile_dynarec(Some(&pe), &decoded, needs_tso)
+                                .ok()
+                                .flatten()
+                        } else {
+                            None
+                        };
+                        let res = match dynarec_res {
+                            Some(code) => Ok((code, FLAG_DYNAREC)),
+                            None => compile_function_for_isa_with_tso(&decoded, 0, true, isa, tso)
+                                .map(|code| (code, if is_eh { FLAG_EH } else { 0 })),
+                        };
+                        match res {
+                            Ok((code, flags)) => {
+                                if (flags & FLAG_DYNAREC) != 0 {
+                                    dyn_count.fetch_add(1, Ordering::Relaxed);
+                                }
                                 if !sweep_only {
                                     local.push((va, flags, code));
                                 }
@@ -396,11 +421,14 @@ fn main() {
         );
     } else {
         eprintln!(
-            "[kcd2-aot] SWEEP DONE: compiled={} skipped={} total={} time={:.1}s",
+            "[kcd2-aot] SWEEP DONE: compiled={} dynarec={} ({:.1}%) skipped={} total={} time={:.1}s fb=[{}]",
             ok_count.load(Ordering::Relaxed),
+            dyn_count.load(Ordering::Relaxed),
+            (dyn_count.load(Ordering::Relaxed) as f64) * 100.0 / (ok_count.load(Ordering::Relaxed).max(1) as f64),
             skip_count.load(Ordering::Relaxed),
             total,
-            t0.elapsed().as_secs_f64()
+            t0.elapsed().as_secs_f64(),
+            arm64_dynarec::format_top_fallbacks()
         );
     }
     let errs = err_hist.into_inner().unwrap();

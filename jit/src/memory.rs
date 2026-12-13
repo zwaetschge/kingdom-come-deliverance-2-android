@@ -44,9 +44,12 @@ pub enum HelperId {
     X87Op = 19,
     Unsupported = 20,
     CallNtDirect = 21,
+    Syscall = 22,
+    CodeTableSlots = 23,
+    FinishDirectCall = 24,
 }
 
-pub const HELPER_COUNT: usize = 22;
+pub const HELPER_COUNT: usize = 25;
 
 /// Resolve a `HelperId` to its current process virtual address (ASLR-safe across runs).
 pub fn helper_address(id: u16) -> Option<u64> {
@@ -74,6 +77,9 @@ pub fn helper_address(id: u16) -> Option<u64> {
         19 => se_jit_x87_op as *const () as usize,
         20 => se_jit_unsupported as *const () as usize,
         21 => se_jit_call_nt_direct as *const () as usize,
+        22 => se_jit_syscall as *const () as usize,
+        23 => crate::code_table_slots_ptr() as usize,
+        24 => se_jit_finish_direct_call as *const () as usize,
         _ => return None,
     };
     Some(ptr as u64)
@@ -448,25 +454,50 @@ pub unsafe extern "C" fn se_jit_lock_cmpxchg16b(c: *mut SeCpu, addr: u64, identi
 pub static EH_CALL_HOOK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 #[inline(always)]
-pub unsafe fn invoke_jit(c: *mut SeCpu, target: u64, func: SeNtFn64, has_eh: bool) -> i32 {
-    if has_eh {
-        let h = EH_CALL_HOOK.load(Ordering::Acquire);
-        if !h.is_null() {
-            let eh_fn: extern "C" fn(*mut SeCpu, u64, SeNtFn64) -> i32 = core::mem::transmute(h);
-            return eh_fn(c, target, func);
+pub unsafe fn invoke_jit(c: *mut SeCpu, target: u64, func: SeNtFn64, tags: usize) -> i32 {
+    match tags & crate::arena::TAG_MASK {
+        0 => {
+            if let Some(enter) = crate::arm64_dynarec::dynarec_enter_fn() {
+                return enter(c, func as *const u8);
+            }
+            func(c)
         }
+        crate::arena::TAG_EH => {
+            let h = EH_CALL_HOOK.load(Ordering::Acquire);
+            if !h.is_null() {
+                let eh_fn: extern "C" fn(*mut SeCpu, u64, SeNtFn64) -> i32 = core::mem::transmute(h);
+                return eh_fn(c, target, func);
+            }
+            func(c)
+        }
+        crate::arena::TAG_FAST_SYSV => {
+            type FastSysVFn = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u64;
+            let f: FastSysVFn = core::mem::transmute(func);
+            let cpu = &mut *c;
+            let a6 = core::ptr::read_unaligned((cpu.r[4].wrapping_add(8)) as *const u64);
+            let a7 = core::ptr::read_unaligned((cpu.r[4].wrapping_add(16)) as *const u64);
+            let ret = f(cpu.r[7], cpu.r[6], cpu.r[2], cpu.r[1], cpu.r[8], cpu.r[9], a6, a7);
+            cpu.r[0] = ret;
+            let ra = core::ptr::read_unaligned(cpu.r[4] as *const u64);
+            cpu.r[4] = cpu.r[4].wrapping_add(8);
+            cpu.rip = ra;
+            SE_OK
+        }
+        _ => func(c),
     }
-    func(c)
 }
 
 /// Dispatch one NT target directly (without touching the caller's stack frame).
-/// Guest PE code (0x140000000..0x200000000) goes straight to JIT; HLE sentinels (0xE5E30000..)
-/// and native DXVK COM vtables go through `c->dispatch(c, target)`.
+/// Guest PE code goes straight to JIT; HLE sentinels (0xE5E30000..) and native
+/// vkd3d/COM vtables go through `c->dispatch(c, target)`.
 #[inline]
 unsafe fn nt_dispatch_one(c: *mut SeCpu, target: u64, _resume: u64, _rsp_after_push: u64) -> i32 {
-    if (0x14000_0000..0x20000_0000).contains(&target) {
-        if let Some((func, has_eh)) = crate::nt_fast_lookup_global(target) {
-            return invoke_jit(c, target, func, has_eh);
+    if let Some((func, tags)) = crate::nt_table_hit_global(target) {
+        return invoke_jit(c, target, func, tags);
+    }
+    if crate::is_guest_code_va(target) {
+        if let Some((func, tags)) = crate::nt_fast_lookup_global(target) {
+            return invoke_jit(c, target, func, tags);
         }
     }
     let Some(disp) = (*c).dispatch else {
@@ -475,6 +506,29 @@ unsafe fn nt_dispatch_one(c: *mut SeCpu, target: u64, _resume: u64, _rsp_after_p
         return SE_TARGET;
     };
     disp(c, target)
+}
+
+/// Cold CodeTable-miss / EH-call helper for Direct AArch64 Dynarec callers.
+/// Unlike `se_jit_call_nt_guest`, the Dynarec caller has ALREADY pushed `resume` onto `[RSP]`.
+#[no_mangle]
+#[cold]
+pub unsafe extern "C" fn se_jit_dynarec_miss(c: *mut SeCpu, target: u64, resume: u64) -> i32 {
+    let cpu = &mut *c;
+    if cpu.error != SE_OK {
+        return cpu.error;
+    }
+    if cpu.call_depth >= cpu.call_limit {
+        cpu.error = SE_STEPS;
+        return SE_STEPS;
+    }
+    cpu.call_depth += 1;
+    let mut rc = nt_dispatch_one(c, target, resume, cpu.r[4]);
+    while rc == SE_TAIL_PENDING && cpu.error == SE_OK {
+        let next = cpu.rip;
+        rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
+    }
+    cpu.call_depth -= 1;
+    rc
 }
 
 #[cold]
@@ -486,6 +540,24 @@ unsafe fn nt_finish_call(c: *mut SeCpu, mut rc: i32, resume: u64) -> i32 {
         rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
     }
     cpu.call_depth -= 1;
+    if rc != SE_OK {
+        return rc;
+    }
+    if cpu.rip != resume {
+        return SE_TAIL_PENDING;
+    }
+    SE_OK
+}
+
+/// Cold tail/error completion helper for inline direct/indirect JIT calls (no call_depth change).
+#[no_mangle]
+#[cold]
+pub unsafe extern "C" fn se_jit_finish_direct_call(c: *mut SeCpu, mut rc: i32, resume: u64) -> i32 {
+    let cpu = &mut *c;
+    while rc == SE_TAIL_PENDING && cpu.error == SE_OK {
+        let next = cpu.rip;
+        rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
+    }
     if rc != SE_OK {
         return rc;
     }
@@ -510,8 +582,8 @@ pub unsafe extern "C" fn se_jit_call_nt_direct(c: *mut SeCpu, target: u64, resum
     cpu.r[4] = new_rsp;
     core::ptr::write_unaligned(new_rsp as *mut u64, resume);
     cpu.call_depth += 1;
-    let rc = if let Some((func, has_eh)) = crate::nt_fast_lookup_global(target) {
-        invoke_jit(c, target, func, has_eh)
+    let rc = if let Some((func, tags)) = crate::nt_fast_lookup_global(target) {
+        invoke_jit(c, target, func, tags)
     } else {
         nt_dispatch_one(c, target, resume, new_rsp)
     };
@@ -644,6 +716,17 @@ pub unsafe extern "C" fn se_jit_xgetbv(c: *mut SeCpu) -> i32 {
     cpu.r[0] = val & 0xffff_ffff;
     cpu.r[2] = val >> 32;
     SE_OK
+}
+
+/// Guest SYSCALL helper.
+#[no_mangle]
+pub unsafe extern "C" fn se_jit_syscall(c: *mut SeCpu) -> i32 {
+    let cpu = &mut *c;
+    let Some(f) = cpu.syscall_fn else {
+        cpu.r[0] = (-38i64) as u64; // -ENOSYS
+        return SE_OK;
+    };
+    f(c)
 }
 
 /// Prefix safepoint / step-limit poll helper.

@@ -3,6 +3,7 @@
  */
 #define _GNU_SOURCE
 #include "w64.h"
+#include <time.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -147,7 +148,23 @@ static void ws_send_(CPU *c) { RET((uint32_t)AI(2)); }
 static void ws_sendto_(CPU *c) { RET((uint32_t)AI(2)); }
 static void ws_recv_(CPU *c) { ws_seterr(); RET((uint32_t)-1); }
 static void ws_recvfrom_(CPU *c) { ws_seterr(); RET((uint32_t)-1); }
-static void ws_select_(CPU *c) { RET(0); }
+static void ws_select_(CPU *c)
+{
+    if (A(4)) {
+        int32_t sec = (int32_t)rd32(A(4)), usec = (int32_t)rd32(A(4) + 4);
+        int64_t us = (int64_t)sec * 1000000LL + usec;
+        if (us > 0) {
+            if (us > 50000) us = 50000;
+            struct timespec ts = { 0, (long)(us * 1000LL) };
+            nanosleep(&ts, NULL);
+        } else {
+            w64_yield_backoff();
+        }
+    } else {
+        w64_yield_backoff();
+    }
+    RET(0);
+}
 
 /* ---- OLEAUT32 ordinals (#2 = SysAllocString, #6 = SysFreeString) ---- */
 static void oa_SysAllocString_(CPU *c)

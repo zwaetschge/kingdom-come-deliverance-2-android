@@ -1761,7 +1761,7 @@ static void SetThreadPriority_(CPU *c)
  * when no other runnable task shares the core, pinning mobile Oryon/Gold cores at 100% boost clocks.
  * First 4 consecutive yields stay zero-latency; sustained polling backs off to 100-300 us nanosleep
  * so Android EAS can drop CPU frequency and enter idle C-states cleanly. */
-static void w64_yield_backoff(void)
+void w64_yield_backoff(void)
 {
     static _Thread_local uint64_t tl_last_ns = 0;
     static _Thread_local int tl_streak = 0;
