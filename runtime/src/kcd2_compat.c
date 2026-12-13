@@ -1127,6 +1127,99 @@ void w64_kcd2_seed_language(const char *gamedir, const char *userdir, char *out_
     w64_log("[locale] system=%s (%s) -> seeded kcd2 text=%s", loc->bcp47, loc->eng_name, out_lang);
 }
 
+static char *kcd2_xml_upsert_attr(char *buf, const char *key, const char *val)
+{
+    if (!buf) return NULL;
+    char pat[128];
+    snprintf(pat, sizeof pat, "name=\"%s\"", key);
+    char *np = strstr(buf, pat);
+    if (np) {
+        char *vp = strstr(np, "value=\"");
+        char *ve = vp ? strchr(vp + 7, '"') : NULL;
+        if (vp && ve) {
+            size_t pre = (size_t)((vp + 7) - buf);
+            size_t vlen = strlen(val);
+            size_t post = strlen(ve);
+            char *nb = (char *)malloc(pre + vlen + post + 1);
+            if (!nb) return buf;
+            memcpy(nb, buf, pre);
+            memcpy(nb + pre, val, vlen);
+            memcpy(nb + pre + vlen, ve, post + 1);
+            free(buf);
+            return nb;
+        }
+    }
+    char *close_tag = strstr(buf, "</Attributes>");
+    if (!close_tag) return buf;
+    char line[256];
+    snprintf(line, sizeof line, "\t<Attr name=\"%s\" value=\"%s\" />\n", key, val);
+    size_t pre = (size_t)(close_tag - buf);
+    size_t llen = strlen(line);
+    size_t post = strlen(close_tag);
+    char *nb = (char *)malloc(pre + llen + post + 1);
+    if (!nb) return buf;
+    memcpy(nb, buf, pre);
+    memcpy(nb + pre, line, llen);
+    memcpy(nb + pre + llen, close_tag, post + 1);
+    free(buf);
+    return nb;
+}
+
+/* Synchronize launcher resolution, AMD FSR 2.0 upscaling, and MotionBlur into CryEngine's
+ * profile attributes.xml so profile login does not overwrite user.cfg/autoexec.cfg settings. */
+void w64_kcd2_sync_graphics_attrs(const char *userdir, int sw, int sh, int upscaler, int preset)
+{
+    const char *sdir = getenv("W64_SAVEDIR");
+    char def_saves[1400];
+    if (!sdir || !*sdir) {
+        snprintf(def_saves, sizeof def_saves, "%s/saves", userdir);
+        sdir = def_saves;
+    }
+    char prof_dir[1500], attr_path[1600], tmp_path[1620];
+    snprintf(prof_dir, sizeof prof_dir, "%s/kingdomcome2/profiles/default", sdir);
+    snprintf(attr_path, sizeof attr_path, "%s/attributes.xml", prof_dir);
+    snprintf(tmp_path, sizeof tmp_path, "%s/attributes.xml.tmp", prof_dir);
+
+    FILE *rf = fopen(attr_path, "rb");
+    if (!rf) return;
+    if (fseek(rf, 0, SEEK_END) != 0) { fclose(rf); return; }
+    long sz = ftell(rf);
+    if (sz <= 0 || sz >= (256 * 1024)) { fclose(rf); return; }
+    rewind(rf);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(rf); return; }
+    size_t n = fread(buf, 1, (size_t)sz, rf);
+    buf[n] = 0;
+    fclose(rf);
+    if (!strstr(buf, "</Attributes>")) { free(buf); return; }
+
+    char num[32];
+    snprintf(num, sizeof num, "%d", sw);
+    buf = kcd2_xml_upsert_attr(buf, "res_x", num);
+    snprintf(num, sizeof num, "%d", sh);
+    buf = kcd2_xml_upsert_attr(buf, "res_y", num);
+    if (upscaler > 0) {
+        int qm = (upscaler == 1) ? 0 : (upscaler == 2 ? 1 : (upscaler == 3 ? 2 : 3));
+        buf = kcd2_xml_upsert_attr(buf, "upscalingTechnology", "1");
+        snprintf(num, sizeof num, "%d", qm);
+        buf = kcd2_xml_upsert_attr(buf, "upscalingMode", num);
+        buf = kcd2_xml_upsert_attr(buf, "upscalingSharpness", "0.3");
+    } else {
+        buf = kcd2_xml_upsert_attr(buf, "upscalingTechnology", "0");
+    }
+    if (preset <= 1) {
+        buf = kcd2_xml_upsert_attr(buf, "r_MotionBlur", "0");
+    }
+
+    FILE *wf = fopen(tmp_path, "wb");
+    if (wf) {
+        fwrite(buf, 1, strlen(buf), wf);
+        fclose(wf);
+        rename(tmp_path, attr_path);
+    }
+    free(buf);
+}
+
 static void u32_GetKeyboardLayoutNameA_(CPU *c)
 {
     char *dst = (char *)AP(0);

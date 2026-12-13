@@ -22,10 +22,10 @@ An independent, 100% clean-room Android (`arm64-v8a`) compatibility runtime and 
 
 ## Architecture
 
-- **Clean-Room x86-64 → ARM64 Engine (`jit/`):** Register-pinned direct ARM64 Dynarec (~81–85% live function coverage with Pass-2 VA-sorted hardware `BL`/`B` branch chaining, pinned `GS_REG` TEB/TLS, and Smart ARM64 TSO) paired with `iced-x86` + Cranelift (`cranelift-codegen`) fallback (`kcd2jit-v5`), supporting **both**:
+- **Clean-Room x86-64 → ARM64 Engine (`jit/`):** Register-pinned direct ARM64 Dynarec (~89.9% live function coverage including ~22,000+ C++ EH/RAII functions via 32-byte `EH_DYNAREC_HEADER` adapters, Pass-2 VA-sorted hardware `BL`/`B` branch chaining of `473,231 / 560,833` calls, zero-`SeCpu`-spill Win64→AAPCS64 direct native wrappers for all `vkd3d-proton` D3D12 COM & Win32/UCRT leaf calls, pinned `GS_REG` TEB/TLS, and Smart ARM64 TSO) paired with `iced-x86` + Cranelift (`cranelift-codegen`) fallback (`kcd2jit-v6`), supporting **both**:
   1. **Prebuilt Clean-Room Lazy-JIT APK** (zero lifted game symbols, ready to install from GitHub Releases; compiles x86-64 functions on-device and persists them in `jit_cache/` across launches).
   2. **Reproducible Self-Build AOT Path** (`./build.sh --aot "/path/to/KingdomComeDeliverance2"`): compiles your own PC copy's `WHGame.dll` & engine DLLs ahead-of-time into native ARM64 machine code bundled into your private local APK, with automatic Lazy-JIT fallback for any unharvested functions.
-- **Direct3D 12 → Vulkan (`gfx/` + `vkd3d-proton`):** Custom DXGI 1.6 / D3D12 Win64 ABI bridge over Android `arm64-v8a` `vkd3d-proton`, with persistent DXIL→SPIR-V shader cache (`vkd3d_cache/`) and pure `clock_nanosleep` frame pacing (`30 | 45 | 60 | Uncapped`).
+- **Direct3D 12 → Vulkan + Real AMD FidelityFX FSR 3.1 (`gfx/` + `vkd3d-proton`):** Custom DXGI 1.6 / D3D12 Win64 ABI bridge over Android `arm64-v8a` `vkd3d-proton`, with persistent DXIL→SPIR-V shader cache (`vkd3d_cache/`), real **AMD FidelityFX FSR 3.1** upscaling loaded cleanly from your PC copy's `Bin/Win64Shared/` (`Off | FSR 3 Quality 1.5× | Balanced 1.7× | Performance 2.0× | Ultra 3.0×`), and pure `clock_nanosleep` frame pacing (`30 | 45 | 60 | Uncapped`).
 - **On-Demand `Droid-Deck/Drivers` (`DD-Turnip-Emu`) + Custom Vulkan Driver Support:**
   - Zero bundled Mesa/Turnip `.so` files in `jniLibs/` (keeps the APK ~18 MB, 16-KiB page-size clean, and license-clean).
   - 1-tap launcher downloader/updater fetches the latest `DD-Turnip-Emu-v*.zip` + `.sha256` from [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers), verifies SHA-256, and preserves `meta.json`, `NOTICE`, and `LICENSES/`.
@@ -42,7 +42,7 @@ An independent, 100% clean-room Android (`arm64-v8a`) compatibility runtime and 
 
 ## Option 1: Install Prebuilt Clean-Room Lazy-JIT APK (No PC Build Required)
 
-1. Download `KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
+1. Download `KingdomComeDeliverance2-Android-Lazy-0.3.0.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
 2. Install the APK on your Android `arm64-v8a` device (Android 10+ / API 29+, **12 GB+ RAM strongly recommended**, 24 GB ideal; ~95 GB free internal or microSD storage).
 3. Open **Kingdom Come: Deliverance II** and supply your own PC installation (~90 GB, containing `Bin/Win64MasterMasterSteamPGO/KingdomCome.exe`, `WHGame.dll`, `Bin/Win64Shared/`, `Engine/`, `Data/`, `Localization/`):
    - **Choose Folder** (Android SAF folder picker),
@@ -77,8 +77,8 @@ cd kingdom-come-deliverance-2-android
 ```
 
 The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
-- `out/KingdomComeDeliverance2-Android-AOT-0.2.0.apk` (private local build — do not redistribute)
-- `out/KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (clean-room build)
+- `out/KingdomComeDeliverance2-Android-AOT-0.3.0.apk` (private local build — do not redistribute)
+- `out/KingdomComeDeliverance2-Android-Lazy-0.3.0.apk` (clean-room build)
 
 ### Optional AOT Tuning Flags
 - `--caps 0` *(default)*: Baseline ARMv8.0-A compatibility (works on all 64-bit Android devices).
@@ -92,9 +92,13 @@ The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
 - **SoC / GPU:** Qualcomm Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite (Adreno 740 / 750 / 830 with `DD-Turnip-Emu` or System Vulkan).
 - **RAM:** **16–24 GB RAM** recommended (CryEngine's Kutná Hora / Suchdol map + DX12 heaps + JIT cache peaks around ~6–9 GB PSS on mobile). 8 GB devices will likely be terminated by Android's `lmkd` during open-world loading.
 - **Storage:** ~95 GB free space (microSD supported natively via `getExternalFilesDirs`).
-- **Default Mobile Settings & Verified v0.2.0 Performance (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
-  - Default `720p (1280×720)`, `Low`, `30 FPS` cap (or `600p (1066×600)` / `540p (960×540)` for higher frame rates).
-  - Live 3D open-world Trosecko (warm `kcd2jit-v5`): **`44.93 FPS`** (`p50 = 16.7 ms` 60-FPS median, `max = 33.3 ms`) at `540p Low`, **`35.5–41.1 FPS`** (`p50 = 16.7–33.3 ms`) at `720p Low` — **more than 2× faster than v0.1.1 (`20.23 FPS`)** — while Main Menu CPU temps dropped from `105.4 °C` to `64.1 °C` (`-41.3 °C`) after eliminating idle spin-waits.
+- **Default Mobile Settings & Verified v0.3.0 Full HD Performance (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
+  - Default `720p (1280×720)`, `Low`, `30 FPS` cap for broad device compatibility; on Snapdragon 8 Elite handhelds, select **`1080p (1920×1080)` + `FSR 3 Performance (2.0×)` or `FSR 3 Ultra (3.0×)` + `60 FPS`**.
+  - Live 3D open-world Trosecko at **Full HD `1920×1080` Low (warm `kcd2jit-v6`, `60 FPS` cap):**
+    - **1080p + FSR 3.1 Ultra (3.0×):** **Locked `60.01 FPS`** (`min = p50 = p95 = p99 = max = 16.7 ms` across 125/125 frames; `58.15 FPS` initial steady state, GPU `660–734 MHz`, `battery = 42 °C`).
+    - **1080p + FSR 3.1 Performance (2.0×):** **`47.78 FPS`** (`p50 = 16.7 ms` 60-FPS median, `p95 = 33.3 ms`, `battery = 41 °C`).
+    - **1080p Native (Off):** **`33.20 FPS`** (`p50 = p95 = p99 = max = 33.3 ms`, up from `23.78 FPS` before `kcd2jit-v6` + `autoexec.cfg` GPU tuning).
+  - Main Menu CPU peak remains `64.1 °C` (`-41.3 °C` vs `v0.1.1`).
 
 ---
 

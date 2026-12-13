@@ -2169,6 +2169,63 @@ static void QueryPerformanceFrequency_(CPU *c) { wr64(A(0), 10000000ull); RET(1)
 static void GetTickCount_(CPU *c) { RET((uint32_t)(w64_now_ns() / 1000000ull)); }
 static void GetSystemTimeAsFileTime_(CPU *c) { wr64(A(0), filetime_now()); RETV(); }
 
+/* ---- Direct Win64 zero-SeCpu-spill leaf helpers for ARM64 Dynarec ---- */
+void w64_fast_acq_srw_excl(uint64_t p) { srw_lock_x(srw_of(p)); }
+void w64_fast_rel_srw_excl(uint64_t p) { srw_unlock_x(srw_of(p)); }
+void w64_fast_acq_srw_shared(uint64_t p) { srw_lock_s(srw_of(p)); }
+void w64_fast_rel_srw_shared(uint64_t p) { srw_unlock_s(srw_of(p)); }
+uint32_t w64_fast_try_acq_srw_excl(uint64_t p)
+{
+    srw_t *s = srw_of(p);
+    uint32_t z = 0;
+    return (uint32_t)atomic_compare_exchange_strong_explicit(
+        &s->state, &z, SRW_WRITER, memory_order_acquire, memory_order_relaxed);
+}
+uint32_t w64_fast_try_acq_srw_shared(uint64_t p)
+{
+    srw_t *s = srw_of(p);
+    uint32_t cur = atomic_load_explicit(&s->state, memory_order_relaxed);
+    while ((cur & SRW_WRITER) == 0 && atomic_load_explicit(&s->wwait, memory_order_relaxed) == 0) {
+        if (atomic_compare_exchange_weak_explicit(
+                &s->state, &cur, cur + 1, memory_order_acquire, memory_order_relaxed))
+            return 1;
+    }
+    return 0;
+}
+void w64_fast_enter_cs(uint64_t cs)
+{
+    uint64_t me = w64_thread_id();
+    cs_lock_t *m = cs_lock_of(cs);
+    cs_enter(m, me);
+    wr32(cs + 0xC, m->rec);
+    wr64(cs + 0x10, me);
+}
+uint32_t w64_fast_try_enter_cs(uint64_t cs)
+{
+    uint64_t me = w64_thread_id();
+    cs_lock_t *m = cs_lock_of(cs);
+    if (!cs_tryenter(m, me)) return 0;
+    wr32(cs + 0xC, m->rec);
+    wr64(cs + 0x10, me);
+    return 1;
+}
+void w64_fast_leave_cs(uint64_t cs)
+{
+    cs_lock_t *m = cs_lock_of(cs);
+    uint32_t r = m->rec;
+    wr32(cs + 0xC, r > 0 ? r - 1 : 0);
+    if (r <= 1) wr64(cs + 0x10, 0);
+    cs_leave(m);
+}
+uint32_t w64_fast_qpc(uint64_t p) { if (p) wr64(p, w64_qpc()); return 1; }
+uint32_t w64_fast_qpf(uint64_t p) { if (p) wr64(p, 10000000ull); return 1; }
+uint32_t w64_fast_gtc(void) { return (uint32_t)(w64_now_ns() / 1000000ull); }
+uint64_t w64_fast_gtc64(void) { return w64_now_ns() / 1000000ull; }
+uint32_t w64_fast_tid(void) { return (uint32_t)w64_thread_id(); }
+uint32_t w64_fast_pid(void) { return 0x100u; }
+uint64_t w64_fast_tls_get(uint32_t i) { w64_set_last_error(0); return i < 1088 ? rd64(tls_slot_addr(i)) : 0; }
+uint32_t w64_fast_tls_set(uint32_t i, uint64_t v) { if (i >= 1088) return 0; wr64(tls_slot_addr(i), v); return 1; }
+
 static void ft_to_st(uint64_t ft, uint64_t st)
 {
     time_t t = (time_t)((ft - EPOCH_DIFF_100NS) / 10000000ull);

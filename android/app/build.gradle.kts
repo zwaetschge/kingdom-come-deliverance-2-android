@@ -9,9 +9,9 @@ android {
         applicationId = "ch.plum.kcd2"
         minSdk = 29
         targetSdk = 35
-        versionCode = 24
+        versionCode = 27
         val isLazy = System.getenv("KCD2_LAZY_JIT") != "0"
-        versionName = if (isLazy) "0.2.0-lazy" else "0.2.0-aot"
+        versionName = if (isLazy) "0.3.0-lazy" else "0.3.0-aot"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("boolean", "LAZY_JIT", isLazy.toString())
     }

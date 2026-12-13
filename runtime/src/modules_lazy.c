@@ -23,6 +23,8 @@ const w64_modspec_t w64_modspecs[] = {
     { "Imath-3_2",    "Bin/Win64Shared/Imath-3_2.dll",                  0x199800000ull, NULL, &k_zero_disp, NULL, 0 },
     { "dxcompiler",   "Bin/Win64Shared/dxcompiler.dll",                 0x19A000000ull, NULL, &k_zero_disp, NULL, 0 },
     { "dxil",         "Bin/Win64Shared/dxil.dll",                       0x19E000000ull, NULL, &k_zero_disp, NULL, 0 },
+    { "amd_fidelityfx_loader_dx12",   "Bin/Win64Shared/amd_fidelityfx_loader_dx12.dll",   0x1A0000000ull, NULL, &k_zero_disp, NULL, 0 },
+    { "amd_fidelityfx_upscaler_dx12", "Bin/Win64Shared/amd_fidelityfx_upscaler_dx12.dll", 0x1A1000000ull, NULL, &k_zero_disp, NULL, 0 },
 };
 
 const int w64_nmodspecs = (int)(sizeof(w64_modspecs) / sizeof(w64_modspecs[0]));

@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const CACHE_MAGIC: &[u8; 8] = b"KCD2JT01";
-pub const CACHE_VERSION: u32 = 5;
+pub const CACHE_VERSION: u32 = 6;
 pub const RECORD_MAGIC: u32 = 0x5245_4332; // "REC2"
 
 pub const FLAG_EH: u32 = 4;
@@ -276,10 +276,17 @@ pub fn load_bundles(
         }
         recs.truncate(w);
     }
+    let enter_fn_addr = crate::arm64_dynarec::dynarec_enter_fn().map(|f| f as usize);
     let mut total_slab_bytes = 0usize;
     for rec in &mut recs {
+        let is_eh_dyn = (rec.flags & (FLAG_EH | FLAG_DYNAREC)) == (FLAG_EH | FLAG_DYNAREC);
+        let hdr_len = if is_eh_dyn {
+            crate::arm64_dynarec::EH_DYNAREC_HEADER_LEN
+        } else {
+            0
+        };
         rec.slab_off = total_slab_bytes;
-        total_slab_bytes += (rec.code_len + 15) & !15;
+        total_slab_bytes += (hdr_len + rec.code_len + 15) & !15;
     }
 
     let mut loaded = 0usize;
@@ -295,14 +302,26 @@ pub fn load_bundles(
             let mut ok_count = 0usize;
 
             // Pass 1: copy all functions 16-byte aligned into contiguous RW slab & populate CodeTable.
-            let dynarec_ok = crate::arm64_dynarec::dynarec_enter_fn().is_some();
+            let dynarec_ok = enter_fn_addr.is_some();
             for rec in &recs {
                 let is_dynarec = (rec.flags & FLAG_DYNAREC) != 0;
                 if is_dynarec && !dynarec_ok {
                     continue;
                 }
+                let has_eh = (rec.flags & FLAG_EH) != 0;
+                let hdr_len = if is_dynarec && has_eh {
+                    crate::arm64_dynarec::EH_DYNAREC_HEADER_LEN
+                } else {
+                    0
+                };
                 let raw = sources[rec.src_idx];
-                let dst_ptr = unsafe { slab_base.add(rec.slab_off) };
+                let entry_ptr = unsafe { slab_base.add(rec.slab_off) };
+                if hdr_len > 0 {
+                    let hdr = crate::arm64_dynarec::emit_eh_dynarec_header(enter_fn_addr.unwrap());
+                    let hdr_slice = unsafe { core::slice::from_raw_parts_mut(entry_ptr, hdr_len) };
+                    hdr_slice.copy_from_slice(&hdr);
+                }
+                let dst_ptr = unsafe { entry_ptr.add(hdr_len) };
                 let dst_slice = unsafe { core::slice::from_raw_parts_mut(dst_ptr, rec.code_len) };
                 dst_slice.copy_from_slice(&raw[rec.code_off..rec.code_off + rec.code_len]);
                 if rec.reloc_count > 0 {
@@ -317,13 +336,12 @@ pub fn load_bundles(
                         continue;
                     }
                 }
-                let func: SeNtFn64 = unsafe { core::mem::transmute(dst_ptr as *const u8) };
-                let has_eh = (rec.flags & FLAG_EH) != 0;
-                let tags = if is_dynarec {
-                    dynarec_map.insert(rec.va, dst_ptr as usize);
-                    0
-                } else if has_eh {
+                let func: SeNtFn64 = unsafe { core::mem::transmute(entry_ptr as *const u8) };
+                let tags = if has_eh {
                     TAG_EH
+                } else if is_dynarec {
+                    dynarec_map.insert(rec.va, entry_ptr as usize);
+                    0
                 } else {
                     TAG_C_ABI
                 };
@@ -331,15 +349,21 @@ pub fn load_bundles(
                 ok_count += 1;
             }
 
-            // Pass 2: direct PC-relative ARM64 `BL`/`B` call chaining across ALL Dynarec functions.
+            // Pass 2: direct PC-relative ARM64 `BL`/`B` call chaining across ALL Dynarec functions
+            // (including calls FROM EH-wrapped Dynarec bodies TO non-EH Dynarec callees!).
             #[cfg(target_arch = "aarch64")]
             {
                 for rec in &recs {
                     if (rec.flags & FLAG_DYNAREC) == 0 || rec.branch_count == 0 {
                         continue;
                     }
+                    let hdr_len = if (rec.flags & FLAG_EH) != 0 {
+                        crate::arm64_dynarec::EH_DYNAREC_HEADER_LEN
+                    } else {
+                        0
+                    };
                     let raw = sources[rec.src_idx];
-                    let dst_ptr = unsafe { slab_base.add(rec.slab_off) };
+                    let dst_ptr = unsafe { slab_base.add(rec.slab_off + hdr_len) };
                     let dst_slice = unsafe { core::slice::from_raw_parts_mut(dst_ptr, rec.code_len) };
                     for i in 0..rec.branch_count {
                         let bo = rec.branches_off + i * 12;

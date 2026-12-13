@@ -32,7 +32,7 @@ static const char *g_hostmods[] = {
     "uxtheme.dll", "psapi.dll", "opengl32.dll", "dsound.dll",
     "d3dcompiler_47.dll", "bugsplat64.dll", "pros.sdk.x64.dll",
     "gfsdk_aftermath_lib.x64.dll", "anselsdk64.dll", "libxess.dll",
-    "amd_fidelityfx_loader_dx12.dll", "rstrtmgr.dll", "avifil32.dll",
+    "rstrtmgr.dll", "avifil32.dll",
     "wldap32.dll", "wininet.dll", "comctl32.dll", "secur32.dll", "gameinput.dll", NULL
 };
 #define MOD_BASE 0x00007FF700000000ull

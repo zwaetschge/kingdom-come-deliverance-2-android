@@ -19,6 +19,12 @@
     <string name="touch_auto">Auto</string>
     <string name="touch_on">Immer an</string>
     <string name="touch_off">Aus</string>
+    <string name="btn_upscaler">Upscaling: %1$s</string>
+    <string name="upscaler_off">Aus</string>
+    <string name="upscaler_sgsr_quality">FSR 3 Qualität (1,5x)</string>
+    <string name="upscaler_sgsr_balanced">FSR 3 Ausgewogen (1,7x)</string>
+    <string name="upscaler_sgsr_perf">FSR 3 Leistung (2,0x)</string>
+    <string name="upscaler_sgsr_ultra">FSR 3 Ultra (3,0x)</string>
     <string name="btn_gyro">Gyro-Zielen: %1$s</string>
     <string name="gyro_off">Aus</string>
     <string name="gyro_aim">Beim Zielen (L2/LT)</string>

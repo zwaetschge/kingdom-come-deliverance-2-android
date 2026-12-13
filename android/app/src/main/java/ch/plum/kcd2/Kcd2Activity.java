@@ -167,8 +167,10 @@ public class Kcd2Activity extends SDLActivity implements SensorEventListener {
 
         int preset = prefs.getInt(Launcher.PREF_PRESET, 0);
         int fps = prefs.getInt(Launcher.PREF_FPS, 30);
+        int upscaler = prefs.getInt(Launcher.PREF_UPSCALER, 0);
         nativeSetenv("KCD2_PRESET", String.valueOf(preset));
         nativeSetenv("KCD2_FPS", String.valueOf(fps));
+        nativeSetenv("KCD2_UPSCALER", String.valueOf(upscaler));
         if (fps > 0 && fps <= 60) {
             try {
                 WindowManager.LayoutParams lp = getWindow().getAttributes();

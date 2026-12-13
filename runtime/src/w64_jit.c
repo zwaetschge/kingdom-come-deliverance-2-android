@@ -8,8 +8,10 @@
 #define _GNU_SOURCE
 #include "w64.h"
 #include "eh64.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -82,10 +84,117 @@ extern int32_t w64_jit_init(uint64_t image_base, const uint8_t *image_bytes, siz
 extern int32_t w64_jit_add_image(uint64_t image_base, const uint8_t *image_bytes, size_t image_size);
 extern int32_t w64_jit_call(SeCpu *c, uint64_t target);
 extern int32_t w64_jit_call_raw(SeCpu *c, uint64_t target);
+extern int     w64_jit_register_fast_win64(uint64_t guest_va, uintptr_t host_fn, int with_stack_args);
 extern void w64_jit_stats(uint64_t *compiled_out, uint64_t *cached_out);
 
 extern void dispatch(CPU *c, uint64_t target);
 extern int w64_native_call_fast_r(uint64_t *r, uint64_t fn);
+
+/* Direct Win64 leaf helpers (registered lazily into Dynarec CodeTable on first hit). */
+extern void     w64_fast_acq_srw_excl(uint64_t p);
+extern void     w64_fast_rel_srw_excl(uint64_t p);
+extern void     w64_fast_acq_srw_shared(uint64_t p);
+extern void     w64_fast_rel_srw_shared(uint64_t p);
+extern uint32_t w64_fast_try_acq_srw_excl(uint64_t p);
+extern uint32_t w64_fast_try_acq_srw_shared(uint64_t p);
+extern void     w64_fast_enter_cs(uint64_t cs);
+extern uint32_t w64_fast_try_enter_cs(uint64_t cs);
+extern void     w64_fast_leave_cs(uint64_t cs);
+extern uint32_t w64_fast_qpc(uint64_t p);
+extern uint32_t w64_fast_qpf(uint64_t p);
+extern uint32_t w64_fast_gtc(void);
+extern uint64_t w64_fast_gtc64(void);
+extern uint32_t w64_fast_tid(void);
+extern uint32_t w64_fast_pid(void);
+extern uint64_t w64_fast_tls_get(uint32_t i);
+extern uint32_t w64_fast_tls_set(uint32_t i, uint64_t v);
+static void *w64_fast_malloc(size_t n) { return malloc(n ? n : 1); }
+static void *w64_fast_calloc(size_t a, size_t b) { return calloc(a ? a : 1, b ? b : 1); }
+static uint64_t w64_fast_enc_dec_ptr(uint64_t p) { return p; }
+
+static uintptr_t lookup_fast_win64_hle(const char *nm)
+{
+    if (!nm) return 0;
+    const char *bang = strchr(nm, '!');
+    if (bang) nm = bang + 1;
+    static const struct { const char *name; uintptr_t fn; } tbl[] = {
+        { "AcquireSRWLockExclusive",      (uintptr_t)w64_fast_acq_srw_excl },
+        { "RtlAcquireSRWLockExclusive",   (uintptr_t)w64_fast_acq_srw_excl },
+        { "ReleaseSRWLockExclusive",      (uintptr_t)w64_fast_rel_srw_excl },
+        { "RtlReleaseSRWLockExclusive",   (uintptr_t)w64_fast_rel_srw_excl },
+        { "AcquireSRWLockShared",         (uintptr_t)w64_fast_acq_srw_shared },
+        { "RtlAcquireSRWLockShared",      (uintptr_t)w64_fast_acq_srw_shared },
+        { "ReleaseSRWLockShared",         (uintptr_t)w64_fast_rel_srw_shared },
+        { "RtlReleaseSRWLockShared",      (uintptr_t)w64_fast_rel_srw_shared },
+        { "TryAcquireSRWLockExclusive",   (uintptr_t)w64_fast_try_acq_srw_excl },
+        { "RtlTryAcquireSRWLockExclusive",(uintptr_t)w64_fast_try_acq_srw_excl },
+        { "TryAcquireSRWLockShared",      (uintptr_t)w64_fast_try_acq_srw_shared },
+        { "RtlTryAcquireSRWLockShared",   (uintptr_t)w64_fast_try_acq_srw_shared },
+        { "EnterCriticalSection",         (uintptr_t)w64_fast_enter_cs },
+        { "RtlEnterCriticalSection",      (uintptr_t)w64_fast_enter_cs },
+        { "TryEnterCriticalSection",      (uintptr_t)w64_fast_try_enter_cs },
+        { "RtlTryEnterCriticalSection",   (uintptr_t)w64_fast_try_enter_cs },
+        { "LeaveCriticalSection",         (uintptr_t)w64_fast_leave_cs },
+        { "RtlLeaveCriticalSection",      (uintptr_t)w64_fast_leave_cs },
+        { "QueryPerformanceCounter",      (uintptr_t)w64_fast_qpc },
+        { "QueryPerformanceFrequency",    (uintptr_t)w64_fast_qpf },
+        { "GetTickCount",                 (uintptr_t)w64_fast_gtc },
+        { "GetTickCount64",               (uintptr_t)w64_fast_gtc64 },
+        { "GetCurrentThreadId",           (uintptr_t)w64_fast_tid },
+        { "GetCurrentProcessId",          (uintptr_t)w64_fast_pid },
+        { "TlsGetValue",                  (uintptr_t)w64_fast_tls_get },
+        { "TlsSetValue",                  (uintptr_t)w64_fast_tls_set },
+        { "GetLastError",                 (uintptr_t)w64_get_last_error },
+        { "SetLastError",                 (uintptr_t)w64_set_last_error },
+        { "EncodePointer",                (uintptr_t)w64_fast_enc_dec_ptr },
+        { "DecodePointer",                (uintptr_t)w64_fast_enc_dec_ptr },
+        { "memcpy",                       (uintptr_t)memcpy },
+        { "memmove",                      (uintptr_t)memmove },
+        { "memset",                       (uintptr_t)memset },
+        { "memcmp",                       (uintptr_t)memcmp },
+        { "memchr",                       (uintptr_t)memchr },
+        { "strlen",                       (uintptr_t)strlen },
+        { "strnlen",                      (uintptr_t)strnlen },
+        { "strcmp",                       (uintptr_t)strcmp },
+        { "strncmp",                      (uintptr_t)strncmp },
+        { "strchr",                       (uintptr_t)strchr },
+        { "malloc",                       (uintptr_t)w64_fast_malloc },
+        { "calloc",                       (uintptr_t)w64_fast_calloc },
+        { "realloc",                      (uintptr_t)realloc },
+        { "free",                         (uintptr_t)free },
+        { "sqrtf",                        (uintptr_t)(float (*)(float))sqrtf },
+        { "sqrt",                         (uintptr_t)(double (*)(double))sqrt },
+        { "sinf",                         (uintptr_t)(float (*)(float))sinf },
+        { "sin",                          (uintptr_t)(double (*)(double))sin },
+        { "cosf",                         (uintptr_t)(float (*)(float))cosf },
+        { "cos",                          (uintptr_t)(double (*)(double))cos },
+        { "tanf",                         (uintptr_t)(float (*)(float))tanf },
+        { "tan",                          (uintptr_t)(double (*)(double))tan },
+        { "asinf",                        (uintptr_t)(float (*)(float))asinf },
+        { "acosf",                        (uintptr_t)(float (*)(float))acosf },
+        { "atanf",                        (uintptr_t)(float (*)(float))atanf },
+        { "atan2f",                       (uintptr_t)(float (*)(float, float))atan2f },
+        { "atan2",                        (uintptr_t)(double (*)(double, double))atan2 },
+        { "powf",                         (uintptr_t)(float (*)(float, float))powf },
+        { "pow",                          (uintptr_t)(double (*)(double, double))pow },
+        { "expf",                         (uintptr_t)(float (*)(float))expf },
+        { "exp",                          (uintptr_t)(double (*)(double))exp },
+        { "logf",                         (uintptr_t)(float (*)(float))logf },
+        { "log",                          (uintptr_t)(double (*)(double))log },
+        { "floorf",                       (uintptr_t)(float (*)(float))floorf },
+        { "floor",                        (uintptr_t)(double (*)(double))floor },
+        { "ceilf",                        (uintptr_t)(float (*)(float))ceilf },
+        { "ceil",                         (uintptr_t)(double (*)(double))ceil },
+        { "fmodf",                        (uintptr_t)(float (*)(float, float))fmodf },
+        { "fmod",                         (uintptr_t)(double (*)(double, double))fmod },
+    };
+    for (size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); i++) {
+        if (strcmp(nm, tbl[i].name) == 0) return tbl[i].fn;
+    }
+    return 0;
+}
+
+static uint8_t g_fast_hle_checked[W64_SENT_SLOTS];
 
 /* ---- register sync between w64 CPU and Cranelift SeCpu ---- */
 static inline void sync_w64_to_se(SeCpu *sc, const CPU *c)
@@ -217,6 +326,14 @@ static int32_t se_dispatch_bridge(SeCpu *sc, uint64_t target)
     if (__builtin_expect(w64_native_call_fast_r(sc->r, target), 1)) {
         sc->rip = ret_addr;
         return SE_OK;
+    }
+    if (W64_IS_SENTINEL(target)) {
+        uint64_t slot = (target - HLE_BASE) / HLE_STRIDE;
+        if (slot < W64_SENT_SLOTS && !__atomic_load_n(&g_fast_hle_checked[slot], __ATOMIC_RELAXED)) {
+            __atomic_store_n(&g_fast_hle_checked[slot], 1, __ATOMIC_RELAXED);
+            uintptr_t fn = lookup_fast_win64_hle(w64_hostfn_name(target));
+            if (fn) w64_jit_register_fast_win64(target, fn, 0);
+        }
     }
     CPU *c = (CPU *)sc->execution_context;
     if (!c) c = w64_cpu();

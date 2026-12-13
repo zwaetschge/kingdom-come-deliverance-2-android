@@ -108,7 +108,10 @@ impl JitEngine {
         let mut compiled_opt: Option<lower::CompiledCode> = None;
 
         #[cfg(target_arch = "aarch64")]
-        if !has_eh && lower::aarch64_has_lse() && !dynarec_disabled() {
+        if lower::aarch64_has_lse()
+            && !dynarec_disabled()
+            && arm64_dynarec::dynarec_enter_fn().is_some()
+        {
             let needs_tso = lower::function_needs_arm_tso(&decoded);
             match arm64_dynarec::try_compile_dynarec(Some(pe), &decoded, needs_tso) {
                 Ok(Some(c)) => {
@@ -145,11 +148,38 @@ impl JitEngine {
         }
 
         let direct_branches = compiled.direct_branches;
-        let mut patched = compiled.bytes;
-        if let Err(e) = lower::patch_relocs(&mut patched, &compiled.relocs) {
+        let mut body_patched = compiled.bytes;
+        if let Err(e) = lower::patch_relocs(&mut body_patched, &compiled.relocs) {
             eprintln!("[jit] reloc_err target=0x{target:x} err={e}");
             return None;
         }
+
+        // For EH-wrapped Dynarec functions, prepend a 32-byte C-ABI adapter that tail-calls
+        // `dynarec_enter(sc, body)` so `w64_jit_eh_call` (`TAG_EH`) executes the body in Dynarec!
+        let eh_dyn_hdr = is_dynarec && has_eh;
+        #[cfg(target_arch = "aarch64")]
+        let body_off = if eh_dyn_hdr {
+            arm64_dynarec::EH_DYNAREC_HEADER_LEN
+        } else {
+            0
+        };
+        let patched = if eh_dyn_hdr {
+            #[cfg(target_arch = "aarch64")]
+            {
+                let enter_addr = arm64_dynarec::dynarec_enter_fn().unwrap() as usize;
+                let hdr = arm64_dynarec::emit_eh_dynarec_header(enter_addr);
+                let mut v = Vec::with_capacity(hdr.len() + body_patched.len());
+                v.extend_from_slice(&hdr);
+                v.extend_from_slice(&body_patched);
+                v
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                body_patched
+            }
+        } else {
+            body_patched
+        };
 
         // Concurrent-safe W^X emit: never toggles PROT_EXEC off any page with live code,
         // and patches direct ARM64 `BL`/`B` branches to already-compiled Dynarec callees before sealing RX!
@@ -158,7 +188,7 @@ impl JitEngine {
             if is_dynarec && !direct_branches.is_empty() {
                 for &(off, tva, is_tail) in &direct_branches {
                     if let Some((callee_fn, 0)) = self.nt_table.get_tagged(tva) {
-                        let patch_off = off as usize;
+                        let patch_off = body_off + (off as usize);
                         lower::patch_arm64_direct_branch(
                             buf,
                             patch_off,
@@ -182,10 +212,10 @@ impl JitEngine {
         };
 
         let func: SeNtFn64 = unsafe { core::mem::transmute(ptr) };
-        let tags = if is_dynarec {
-            0
-        } else if has_eh {
+        let tags = if has_eh {
             TAG_EH
+        } else if is_dynarec {
+            0
         } else {
             TAG_C_ABI
         };
@@ -481,6 +511,45 @@ pub unsafe extern "C" fn w64_jit_call_raw(c: *mut SeCpu, mut target: u64) -> i32
         rc = memory::invoke_jit(c, target, f2, tags2);
     }
     rc
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn w64_jit_register_fast_win64(
+    guest_va: u64,
+    host_fn: usize,
+    with_stack_args: i32,
+) -> i32 {
+    if guest_va == 0 || host_fn == 0 {
+        return 0;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if arm64_dynarec::dynarec_enter_fn().is_none() || dynarec_disabled() {
+            return 0;
+        }
+        let eng = engine();
+        if eng.nt_table.get_tagged(guest_va).is_some() {
+            return 1;
+        }
+        let _guard = eng.compile_lock.lock().unwrap();
+        if eng.nt_table.get_tagged(guest_va).is_some() {
+            return 1;
+        }
+        let Ok(stub) = arm64_dynarec::emit_fast_win64_wrapper(host_fn, with_stack_args != 0) else {
+            return 0;
+        };
+        let Ok(ptr) = eng.arena.emit_live_with_patch(&stub, |_, _| {}) else {
+            return 0;
+        };
+        let func: SeNtFn64 = core::mem::transmute(ptr);
+        eng.nt_table.insert_tagged(guest_va, func, 0);
+        return 1;
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = (guest_va, host_fn, with_stack_args);
+        0
+    }
 }
 
 #[no_mangle]

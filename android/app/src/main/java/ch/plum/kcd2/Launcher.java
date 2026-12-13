@@ -30,6 +30,7 @@ public class Launcher extends Activity {
     static final String PREF_RES_W = "res_w";
     static final String PREF_PRESET = "preset";
     static final String PREF_FPS = "fps";
+    static final String PREF_UPSCALER = "upscaler";
     static final String PREF_TOUCH_MODE = "touch_mode";
     static final String PREF_GYRO_MODE = "gyro_mode";
     static final String PREF_GYRO_SENS = "gyro_sens";
@@ -41,7 +42,7 @@ public class Launcher extends Activity {
     private TextView status;
     private ProgressBar bar;
     private Button play, importBtn, packBtn;
-    private Button resBtn, presetBtn, fpsBtn, touchBtn, gyroBtn, gyroSensBtn;
+    private Button resBtn, presetBtn, fpsBtn, touchBtn, upscalerBtn, gyroBtn, gyroSensBtn;
     private Button clearJitBtn, driverBtn, downloadTurnipBtn, importDrvBtn, removeDrvBtn, copyLogBtn, exportLogBtn;
     private CustomDriverManager customDrivers;
     private android.os.ParcelFileDescriptor packFd;
@@ -158,6 +159,14 @@ public class Launcher extends Activity {
         return getString(R.string.touch_auto);
     }
 
+    private String upscalerLabel(int u) {
+        if (u == 1) return getString(R.string.upscaler_sgsr_quality);
+        if (u == 2) return getString(R.string.upscaler_sgsr_balanced);
+        if (u == 3) return getString(R.string.upscaler_sgsr_perf);
+        if (u >= 4) return getString(R.string.upscaler_sgsr_ultra);
+        return getString(R.string.upscaler_off);
+    }
+
     private String gyroLabel(String mode) {
         if ("aim".equals(mode)) return getString(R.string.gyro_aim);
         if ("always".equals(mode)) return getString(R.string.gyro_always);
@@ -169,6 +178,7 @@ public class Launcher extends Activity {
         int w = sp.getInt(PREF_RES_W, 1280);
         int preset = sp.getInt(PREF_PRESET, 0);
         int fps = sp.getInt(PREF_FPS, 30);
+        int upscaler = sp.getInt(PREF_UPSCALER, 0);
         String touch = sp.getString(PREF_TOUCH_MODE, "auto");
         String gyro = sp.getString(PREF_GYRO_MODE, "off");
         float gsens = sp.getFloat(PREF_GYRO_SENS, 1.0f);
@@ -176,6 +186,7 @@ public class Launcher extends Activity {
         if (presetBtn != null) presetBtn.setText(getString(R.string.btn_preset, presetLabel(preset)));
         if (fpsBtn != null) fpsBtn.setText(getString(R.string.btn_fps, fpsLabel(fps)));
         if (touchBtn != null) touchBtn.setText(getString(R.string.btn_touch, touchLabel(touch)));
+        if (upscalerBtn != null) upscalerBtn.setText(getString(R.string.btn_upscaler, upscalerLabel(upscaler)));
         if (gyroBtn != null) gyroBtn.setText(getString(R.string.btn_gyro, gyroLabel(gyro)));
         if (gyroSensBtn != null) {
             gyroSensBtn.setText(getString(R.string.btn_gyro_sens, String.format(Locale.ROOT, "%.1fx", gsens)));
@@ -430,6 +441,12 @@ public class Launcher extends Activity {
         gyroRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams gylp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gylp.topMargin = dp(8);
+        upscalerBtn = new Button(this);
+        upscalerBtn.setOnClickListener(v -> {
+            int next = (prefs().getInt(PREF_UPSCALER, 0) + 1) % 5;
+            prefs().edit().putInt(PREF_UPSCALER, next).apply();
+            updateSettingButtons();
+        });
         gyroBtn = new Button(this);
         gyroBtn.setOnClickListener(v -> {
             String cur = prefs().getString(PREF_GYRO_MODE, "off");
@@ -447,8 +464,9 @@ public class Launcher extends Activity {
             prefs().edit().putFloat(PREF_GYRO_SENS, GYRO_SENS_CHOICES[(idx + 1) % GYRO_SENS_CHOICES.length]).apply();
             updateSettingButtons();
         });
-        gyroRow.addView(gyroBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
-        gyroRow.addView(gyroSensBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+        gyroRow.addView(upscalerBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f));
+        gyroRow.addView(gyroBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        gyroRow.addView(gyroSensBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f));
         col.addView(gyroRow, gylp);
         updateSettingButtons();
 

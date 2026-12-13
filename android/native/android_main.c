@@ -385,6 +385,9 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
     int fps = 30;
     const char *fs = getenv("KCD2_FPS");
     if (fs && *fs) fps = atoi(fs);
+    int upscaler = 0; /* 0 = Off, 1 = SGSR Quality, 2 = SGSR Balanced, 3 = SGSR Perf, 4 = SGSR Ultra Perf */
+    const char *us = getenv("KCD2_UPSCALER");
+    if (us && *us) upscaler = atoi(us);
 
     struct sysinfo si;
     uint64_t ram_mb = (sysinfo(&si) == 0) ? ((uint64_t)si.totalram * si.mem_unit) >> 20 : 8192;
@@ -395,57 +398,92 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
 
     char text_lang[64] = "english";
     w64_kcd2_seed_language(w64_gamedir, userdir, text_lang, sizeof text_lang);
+    extern void w64_kcd2_sync_graphics_attrs(const char *userdir, int sw, int sh, int upscaler, int preset);
+    w64_kcd2_sync_graphics_attrs(userdir, sw, sh, upscaler, preset);
 
-    snprintf(p, sizeof p, "%s/user.cfg", dir);
-    FILE *f = fopen(p, "w");
-    if (f) {
-        fprintf(f,
-            "sys_spec_Full = %d\n"
-            "r_Width = %d\n"
-            "r_Height = %d\n"
-            "r_Fullscreen = 0\n"
-            "r_FullscreenWindow = 0\n"
-            "r_VSync = 0\n"
-            "sys_MaxFPS = %d\n"
-            "r_TexturesStreamPoolSize = %d\n"
-            "r_ShadersAsyncCompiling = 3\n"
-            "e_svoTI_NumStreamingThreads = 1\n"
-            "e_svoTI_AsyncCompute = 0\n"
-            "r_FogShadowsWater = 0\n",
-            spec, sw, sh, fps > 0 ? fps : 0, tex_pool);
+    /* Write both user.cfg (early boot) and autoexec.cfg (executed at C_GameStartup after LowSpec.cfg)
+     * so mobile Low GPU trims and built-in AMD FSR 2.0 (r_SuperResolution_Mode=1) always take effect. */
+    for (int pass = 0; pass < 2; pass++) {
+        snprintf(p, sizeof p, "%s/%s", dir, pass == 0 ? "user.cfg" : "autoexec.cfg");
+        FILE *f = fopen(p, "w");
+        if (!f) continue;
+        if (pass == 0) {
+            fprintf(f,
+                "sys_spec_Full = %d\n"
+                "r_Width = %d\n"
+                "r_Height = %d\n"
+                "r_Fullscreen = 0\n"
+                "r_FullscreenWindow = 0\n"
+                "r_VSync = 0\n"
+                "sys_MaxFPS = %d\n"
+                "r_TexturesStreamPoolSize = %d\n"
+                "r_ShadersAsyncCompiling = 3\n"
+                "e_svoTI_NumStreamingThreads = 1\n"
+                "e_svoTI_AsyncCompute = 0\n"
+                "r_FogShadowsWater = 0\n",
+                spec, sw, sh, fps > 0 ? fps : 0, tex_pool);
+        }
+        if (upscaler > 0) {
+            /* Built-in AMD FidelityFX Super Resolution 2.0 (AVFSR_FidelityFX_2_0, precompiled ffx_fsr2_*
+             * shaders in Engine/ShaderCache.pak — zero external DLL required):
+             * 0=Quality (1.5x), 1=Balanced (1.7x), 2=Performance (2.0x), 3=Ultra Performance (3.0x). */
+            int qm = (upscaler == 1) ? 0 : (upscaler == 2 ? 1 : (upscaler == 3 ? 2 : 3));
+            fprintf(f,
+                "r_SuperResolution_Mode = 1\n"
+                "r_SuperResolution_AMD_FSR_QualityMode = %d\n"
+                "r_SuperResolution_AMD_FSR_ReactiveMask_Mode = 1\n"
+                "r_SuperResolution_Sharpness = 0.3\n", qm);
+        } else {
+            fprintf(f, "r_SuperResolution_Mode = 0\n");
+        }
         if (preset <= 0) {
-            /* Performance (Low): trim desktop-only sun shadow cascades, volumetric cloud steps,
-             * and dense forest draw-call radius for cool 45-60 FPS on mobile.
+            /* Performance (Low): official Low 512 sun shadows + trim heavy full-screen passes
+             * (volumetric clouds, SSDO, SSS, bloom/DOF, water reflections, dense forest draw radius).
              * NOTE: keep SVOTI probe/cone/fog-tex dimensions at CryEngine defaults to avoid HDR NaN bloom. */
             fprintf(f,
-                "e_GsmLodsNum = 3\n"
-                "e_GsmSizesWH = 2,10,60\n"
-                "e_ShadowsMaxTexResSunWH = 1024\n"
-                "e_ShadowsMaxTexRes = 512\n"
-                "e_ShadowsPoolSize = 1024\n"
-                "e_ShadowsCastViewDistRatio = 0.45\n"
-                "e_ShadowsUpdateViewDistRatio = 45\n"
-                "r_ShadowPoolBudgetPerFrameWH = 250\n"
+                "e_GsmLodsNum = 2\n"
+                "e_GsmSizesWH = 4,40\n"
+                "e_ShadowsMaxTexResSunWH = 512\n"
+                "e_ShadowsMaxTexRes = 256\n"
+                "e_ShadowsPoolSize = 512\n"
+                "e_ShadowsCastViewDistRatio = 0.35\n"
+                "e_ShadowsUpdateViewDistRatio = 35\n"
+                "r_ShadowPoolBudgetPerFrameWH = 150\n"
                 "r_ShadowsScreenSpace = 0\n"
                 "e_svoTI_LowSpecMode = 3\n"
-                "r_VolumetricCloudsRaymarchStepNum = 12\n"
+                "r_VolumetricClouds = 0\n"
                 "r_VolumetricFogSample = 0\n"
                 "r_VolumetricFogShadow = 0\n"
+                "r_ssdo = 0\n"
+                "r_DeferredShadingSSS = 0\n"
+                "r_WaterReflections = 0\n"
+                "r_WaterCaustics = 0\n"
                 "r_SSReflections = 0\n"
                 "r_MotionBlur = 0\n"
-                "r_AntialiasingMode = 1\n"
-                "e_LodRatio = 7\n"
-                "e_ViewDistRatio = 38\n"
-                "e_ViewDistRatioVegetation = 48\n"
-                "e_MergedMeshesViewDistRatio = 32\n"
-                "e_MergedMeshesInstanceDist = 4\n"
-                "e_MergedMeshesPool = 4096\n"
+                "r_DepthOfField = 0\n"
+                "r_HDRBloomQuality = 0\n"
+                "r_Flares = 0\n"
+                "r_Sunshafts = 0\n"
+                "q_ShaderPostProcess = 0\n"
+                "q_ShaderHDR = 0\n"
+                "q_ShaderShadow = 0\n"
+                "q_ShaderVegetation = 0\n"
+                "q_ShaderWater = 0\n"
+                "e_LodRatio = 6\n"
+                "e_ViewDistRatio = 35\n"
+                "e_ViewDistRatioVegetation = 42\n"
+                "e_MergedMeshesViewDistRatio = 28\n"
+                "e_MergedMeshesInstanceDist = 3\n"
+                "e_MergedMeshesPool = 3072\n"
                 "e_VegetationUseTerrainColorDistance = 60\n");
+            if (upscaler <= 0) {
+                fprintf(f, "r_AntialiasingMode = 1\n");
+            }
         } else if (preset == 1) {
             /* Balanced (Medium): keeps 4 cascades & higher view distance with mobile-friendly shadows. */
             fprintf(f,
-                "e_ShadowsMaxTexResSunWH = 1280\n"
-                "r_VolumetricCloudsRaymarchStepNum = 20\n"
+                "e_ShadowsMaxTexResSunWH = 1024\n"
+                "r_VolumetricCloudsRaymarchStepNum = 16\n"
                 "r_MotionBlur = 0\n");
         }
         fclose(f);

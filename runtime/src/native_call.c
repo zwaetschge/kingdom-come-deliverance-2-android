@@ -30,7 +30,11 @@ enum {
     NK_D3D12_CLEAR_DSV = 2,
     NK_D3D12_DEPTH_BOUNDS = 3,
     NK_D3D12_SET_SAMPLE_POS = 4,
+    NK_GENERIC_JIT_FAST = 5,
 };
+#ifdef W64_LAZY_JIT
+extern int w64_jit_register_fast_win64(uint64_t guest_va, uintptr_t host_fn, int with_stack_args);
+#endif
 
 /* ---- Native image ranges: own binary/libmain.so + libvkd3d-proton-d3d12*.so ---- */
 #define MAX_NATIVE_RANGES 16
@@ -169,7 +173,20 @@ int w64_native_call_fast_r(uint64_t *r, uint64_t fn)
             if (!key) return 0;
         }
     }
-    if (__builtin_expect(kind == NK_GENERIC, 1)) {
+    if (__builtin_expect(kind == NK_GENERIC || kind == NK_GENERIC_JIT_FAST, 1)) {
+#ifdef W64_LAZY_JIT
+        if (__builtin_expect(kind == NK_GENERIC, 0)) {
+            if (w64_jit_register_fast_win64(fn, (uintptr_t)fn, 1)) {
+                t_kcache[ci].kind = NK_GENERIC_JIT_FAST;
+                uint32_t h = (uint32_t)((fn * 0x9E3779B97F4A7C15ull) >> (64 - KBITS));
+                for (uint32_t k = 0; k < (1u << KBITS); k++, h = (h + 1) & ((1u << KBITS) - 1)) {
+                    uint64_t key = __atomic_load_n(&g_kinds[h].key, __ATOMIC_ACQUIRE);
+                    if (key == fn) { g_kinds[h].kind = NK_GENERIC_JIT_FAST; break; }
+                    if (!key) break;
+                }
+            }
+        }
+#endif
         uint64_t sp = r[4];
         r[0] = ((ncall_t)(uintptr_t)fn)(r[1], r[2], r[8], r[9],
                                         rd64(sp + 0x28), rd64(sp + 0x30), rd64(sp + 0x38), rd64(sp + 0x40),

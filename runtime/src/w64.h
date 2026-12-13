@@ -74,7 +74,7 @@ uint64_t w64_callv(CPU *c, uint64_t fn, int n, const uint64_t *args, unsigned fl
 CPU *w64_cpu(void);                  /* this host thread's guest CPU (created on demand) */
 
 /* ---- modules (modules.c) ---- */
-#define W64_MAX_MODULES 16
+#define W64_MAX_MODULES 32
 typedef struct {
     const w64_modspec_t *spec;
     uint64_t base, size, entry;

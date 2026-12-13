@@ -344,7 +344,7 @@ fn main() {
                             }
                         };
                         let is_eh = pe.is_eh_entry(va);
-                        let dynarec_res = if !is_eh && (caps & 1) != 0 {
+                        let dynarec_res = if (caps & 1) != 0 {
                             let needs_tso = if tso == 0 {
                                 false
                             } else if tso >= 3 {
@@ -359,7 +359,7 @@ fn main() {
                             None
                         };
                         let res = match dynarec_res {
-                            Some(code) => Ok((code, FLAG_DYNAREC)),
+                            Some(code) => Ok((code, FLAG_DYNAREC | if is_eh { FLAG_EH } else { 0 })),
                             None => compile_function_for_isa_with_tso(&decoded, 0, true, isa, tso)
                                 .map(|code| (code, if is_eh { FLAG_EH } else { 0 })),
                         };

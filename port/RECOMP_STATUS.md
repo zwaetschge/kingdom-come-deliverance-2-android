@@ -1,25 +1,25 @@
 # Kingdom Come: Deliverance II — Android Port Status & Hardware Verification
 
-**Version:** `0.2.0-lazy` (`versionCode = 24`)  
-**Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v5` · **Steam AppID:** `1771300`  
+**Version:** `0.3.0-lazy` (`versionCode = 27`)  
+**Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v6` · **Steam AppID:** `1771300`  
 **Target:** Android `arm64-v8a` (API 29–35, 16-KiB ELF page aligned, ARMv8.0-A baseline)  
-**Verified Release APK SHA-256:** `212b1298ae9f2b828d672856ece6e61651cf1e1e340e9a6b835e5f3463e885b7` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
+**Verified Release APK SHA-256:** `c384886c3284d484f4a5da0784030eec6ddef84ca6eca8c4c610687004e95eb7` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
 
 ---
 
 ## 1. Real Android Hardware Verification (AYN Odin 3)
 
 **Device:** AYN Odin 3 (Qualcomm Snapdragon 8 Elite / Adreno 830, 24 GB RAM, 1920×1080 display, Android 15, built-in Xbox Wireless Controller, microSD game storage).  
-**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.2.0.apk` (`versionCode=24`, SHA-256 `212b1298ae9f2b828d672856ece6e61651cf1e1e340e9a6b835e5f3463e885b7`; extends `v0.1.0`/`v0.1.1` Siege of Suchdol & German localization verification with Register-Pinned ARM64 Dynarec `kcd2jit-v5`, spin-wait thermal elimination, and warm-cache Trosecko benchmarks).  
+**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.3.0.apk` (`versionCode=27`, SHA-256 `c384886c3284d484f4a5da0784030eec6ddef84ca6eca8c4c610687004e95eb7`; extends `v0.1.x`–`v0.2.0` verification with `kcd2jit-v6` EH ARM64 Dynarec + Zero-Spill Win64 Direct Native Wrappers, real AMD FidelityFX FSR 3.1 upscaling, and `autoexec.cfg`/`attributes.xml` GPU optimization).  
 **Vulkan Driver:** `DD-Turnip-Emu v1.5.0 [auto]` (downloaded 1-tap inside the launcher from `Droid-Deck/Drivers`, SHA-256 verified, loaded via `libadrenotools` → `Turnip Adreno (TM) 830`, Vulkan `1.4.370`, D3D `12_1` / SM `6.2`, 17,322 MB reported VRAM).  
-**Settings Tested:** `720p (1280×720)`, `600p (1066×600)` launcher preset added, `540p (960×540)`, `Low` preset, `60 FPS` & `30 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
+**Settings Tested:** `1080p (1920×1080)` Full HD (`Off`, `FSR 3 Perf 2.0×`, `FSR 3 Ultra 3.0×`), `720p (1280×720)`, `540p (960×540)`, `Low` preset, `60 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
 
 | Verification Area | Status | Observed Hardware Result |
 |---|---|---|
-| Launcher Branding & Localization | **PASS** | Trimmed transparent clickable Plum Productions logo (`1086×933` `drawable-nodpi/plum_productions_logo.png`) rendered at `204 dp` height in landscape split column (`188 dp` portrait banner) — `https://github.com/zwaetschge` clearly legible on Odin 3 screenshot; automatic EN/DE UI, `600p` added, SD card auto-detection. |
+| Launcher Branding & Localization | **PASS** | Trimmed transparent clickable Plum Productions logo (`1086×933` `drawable-nodpi/plum_productions_logo.png`) rendered at `204 dp` height in landscape split column (`188 dp` portrait banner) — `https://github.com/zwaetschge` clearly legible on Odin 3 screenshot; automatic EN/DE UI, bilingual **Upscaling** toggle (`Off \| FSR 3 Quality/Balanced/Perf/Ultra`), `600p`, SD card auto-detection. |
 | On-Demand `DD-Turnip-Emu` Downloader | **PASS** | 1-tap `DD-Turnip laden` downloaded `DD-Turnip-Emu v1.5.0`, verified `.sha256`, preserved `meta.json`/`NOTICE`/`LICENSES/`, cleared `.vk_boot_pending` on frame 1 `Present()`. |
-| ARM64 Dynarec Coverage & Warm Chaining (`kcd2jit-v5`) | **PASS** | Full `WHGame.dll` sweep: `265,837/265,837` (100.0%, `0` skipped in `7.4 s`), `84.1%` total / `92.7%` non-EH Dynarec. Live Odin 3 warm `kcd2jit-v5` (`145 MB`): `141,172` cached functions (`81.4%` live Dynarec), **`292,617 / 344,210` (`85.0%`)** direct calls patched into 1-instruction hardware `BL`/`B` branches. |
-| Displayed 3D FPS & Frametimes (`SurfaceFlinger` BLAST, Trosecko Open World) | **PASS** | **540p Low (60 FPS cap, warm `kcd2jit-v5`):** **`44.93 FPS`** (`n=125`, `min=16.7 ms`, **`p50=16.7 ms`** 60-FPS median, `p95=33.3 ms`, `p99=33.3 ms`, **`max=33.3 ms`** — **+122% vs v0.1.1 `20.23 FPS`**). **720p Low (60 FPS cap):** **`35.50–41.09 FPS`** (`p50=16.7–33.3 ms`, `p95=33.3 ms`, `max=33.3–50.0 ms`, GPU-bound at 99.7% Adreno 830). |
+| ARM64 Dynarec Coverage & Warm Chaining (`kcd2jit-v6`) | **PASS** | Enabled Register-Pinned ARM64 Dynarec for ALL `has_eh` (~22,000+ C++ RAII) functions + zero-spill Win64 direct wrappers for `vkd3d-proton` COM & Win32/UCRT leaf calls. Live Odin 3 warm `kcd2jit-v6` (`152 MB`): `154,384` cached functions (`89.9%` live Dynarec), **`473,231 / 560,833` (`84.4%`)** direct calls patched into 1-instruction hardware `BL`/`B` branches (**+61% more chained calls vs `v0.2.0`**). |
+| Displayed 3D FPS & Frametimes (`SurfaceFlinger` BLAST, Trosecko Open World — **Full HD `1920×1080` Low, 60 FPS cap**) | **PASS** | **1080p + FSR 3.1 Ultra (3.0×):** **Locked `60.01 FPS`** (`n=125`, **`min=p50=p95=p99=max=16.7 ms`**, 125/125 frames locked; initial steady state `58.15 FPS`, GPU `660–734 MHz`, `battery=42 °C`, `VmRSS=4.76 GiB`). **1080p + FSR 3.1 Perf (2.0×):** **`47.78 FPS`** (`p50=16.7 ms` 60-FPS median, `p95=33.3 ms`, `Main=74.0%`, `RenderThread=59.2%`, `battery=41 °C`). **1080p Native (Off):** **`33.20 FPS`** (`p50=p95=p99=max=33.3 ms`, up from `23.78 FPS`). |
 | Thermal & Idle Spin-Wait Reduction | **PASS** | Main Menu peak CPU dropped **`105.4 °C → 64.1 °C` (`-41.3 °C`)**, `Main` thread `7.6%` CPU, `Network` `0.0%` CPU, `612%/800%` CPU idle. Zero 100%-CPU runaway threads in live 3D gameplay. |
 | Real Interactive 3D In-Game Rendering | **PASS** | Trosecko open-world forest/river/riders + Siege of Suchdol verified visually clean (zero rainbow HDR bloom, zero alpha=0 transparency, crisp German dialogue & subtitles, zero crashes). |
 | Memory (`VmRSS` / `dumpsys meminfo`) | **MEASURED** | Trosecko open world steady-state `VmRSS ~4.6–5.3 GiB`; Kutná Hora / Siege of Suchdol peak `9.90 GiB` PSS (`10.03 GiB` RSS, `SWAP: 0 KB`). Confirms **16–24 GB RAM** recommendation. |
@@ -43,7 +43,14 @@
 
 ---
 
-## 3. Key Technical Fixes Built into v0.1.0 – v0.2.0
+## 3. Key Technical Fixes Built into v0.1.0 – v0.3.0
+
+- **EH-Function ARM64 Dynarec + Zero-Spill Win64 Direct Native Wrappers (`v0.3.0`, `kcd2jit-v6`, `jit/src/arm64_dynarec.rs`, `lib.rs`, `cache.rs`, `bin/aot_compile.rs`, `runtime/src/native_call.c`, `k32_sync.c`, `w64_jit.c`):**
+  - Enabled Register-Pinned ARM64 Dynarec for ALL `has_eh` (`UNW_FLAG_EHANDLER`/`UNW_FLAG_UHANDLER`) functions (~22,000+ C++ RAII functions including `Main`!) via a 32-byte `EH_DYNAREC_HEADER` C-ABI adapter so `w64_jit_eh_call` enters `dynarec_enter` cleanly — boosting hardware-chained `BL`/`B` calls by **+61%** (`292,617 → 473,231`).
+  - Added `emit_fast_win64_wrapper()` + concurrent-safe `emit_live_with_patch()` (`w64_jit_register_fast_win64`) to compile zero-`SeCpu`-spill Win64→AAPCS64 ARM64 stubs directly for ALL `vkd3d-proton` `NK_GENERIC` D3D12 COM methods (up to 14 args) and ~55 hot Win32/UCRT/libm leaf functions (`SRWLOCK`, `CriticalSection`, `QPC`, `TlsGet/SetValue`, `memcpy`/`memset`/`malloc`/`free`, `libm`).
+- **Real AMD FidelityFX FSR 3.1 + `autoexec.cfg`/`attributes.xml` GPU Optimization (`v0.3.0`, `runtime/src/modules_lazy.c`, `k32_misc.c`, `kcd2_compat.c`, `w64.h`, `android/native/android_main.c`, `Launcher.java`, `Kcd2Activity.java`):**
+  - Bumped `W64_MAX_MODULES = 32`, un-blacklisted `amd_fidelityfx_loader_dx12.dll`, and loaded both `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_upscaler_dx12.dll` from the user's `Bin/Win64Shared/` so AMD's official FSR 3.1 D3D12 compute shaders execute natively on `vkd3d-proton` + `DD-Turnip-Emu`.
+  - Synced resolution & upscaling settings into BOTH `autoexec.cfg` (runs at `C_GameStartup` *after* `LowSpec.cfg`) and `profiles/default/attributes.xml` (`res_x`, `res_y`, `upscalingTechnology`, `upscalingMode`, `upscalingSharpness`, `r_MotionBlur`), paired with safe CryEngine Low-preset GPU CVars (`e_GsmLodsNum=2`, `e_ShadowsMaxTexResSunWH=512`, `r_VolumetricClouds=0`, `r_ssdo=0`, `r_DeferredShadingSSS=0`, `r_WaterReflections=0`, `r_DepthOfField=0`, `r_HDRBloomQuality=0`).
 
 - **Register-Pinned Direct ARM64 Dynarec & `kcd2jit-v5` (`v0.2.0`, `jit/src/arm64_dynarec.rs`, `arm64_asm.rs`, `cache.rs`, `decoder.rs`, `lower.rs`, `runtime/src/w64_jit.c`):**
   - Pinned guest GPRs (`x0..x15`), XMMs (`v0..v15`), and Win64 `GS_REG` (`x21 = cpu->gs_base`) in hardware ARM64 registers with Pass-2 VA-sorted RX slab direct `BL`/`B` branch chaining (`85.0%` chained live) and automatic cleanup of older `kcd2jit-v1..v4` files.

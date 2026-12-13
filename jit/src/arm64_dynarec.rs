@@ -388,6 +388,84 @@ fn emit_tramp_call_fast_sysv() -> Result<Vec<u8>, String> {
     a.finish()
 }
 
+/// 32-byte C-ABI entry trampoline (`extern "C" fn(*mut SeCpu) -> i32`) prepended before
+/// a Register-Pinned ARM64 Dynarec function body when the guest `.pdata` has EH/UW handlers.
+/// `w64_jit_eh_call` invokes offset `+0` (C-ABI), which tail-calls `dynarec_enter(x0, body_ptr)`.
+pub const EH_DYNAREC_HEADER_LEN: usize = 32;
+
+pub fn emit_eh_dynarec_header(enter_fn: usize) -> [u8; EH_DYNAREC_HEADER_LEN] {
+    let mut out = [0u8; EH_DYNAREC_HEADER_LEN];
+    // +0:  adr x1, #32        (x1 = &dynarec_body at offset +32, 16-byte aligned)
+    // +4:  ldr x2, [pc, #12]  (x2 = dynarec_enter_fn literal at offset +16)
+    // +8:  br  x2             (tail-call dynarec_enter(x0 = SeCpu*, x1 = dynarec_body))
+    // +12: nop
+    // +16: .quad enter_fn
+    out[0..4].copy_from_slice(&0x1000_0101u32.to_le_bytes());
+    out[4..8].copy_from_slice(&0x5800_0062u32.to_le_bytes());
+    out[8..12].copy_from_slice(&0xD61F_0040u32.to_le_bytes());
+    out[12..16].copy_from_slice(&0xD503_201Fu32.to_le_bytes());
+    out[16..24].copy_from_slice(&(enter_fn as u64).to_le_bytes());
+    out
+}
+
+/// Per-import Dynarec-ABI (`tags = 0`) zero-SeCpu-spill native Win64->AAPCS64 wrapper stub.
+/// Preserves all Win64 callee-saved registers (`rbx, rsp, rbp, rsi, rdi, r12..r15, xmm6..xmm15`)
+/// on the native stack, shuffles Win64 integer args (`rcx, rdx, r8, r9` + optional `[rsp+0x28..0x70]`)
+/// into AAPCS64 `x0..x7` (+ `[sp+0..48]`) while leaving float args `v0..v3` in place, invokes
+/// `host_fn`, returns `x0`/`v0` directly, pops the guest return address into `x16`, and returns `SE_OK`.
+pub fn emit_fast_win64_wrapper(host_fn: usize, with_stack_args: bool) -> Result<Vec<u8>, String> {
+    let mut a = Arm64Asm::new(72);
+    let base: u32 = if with_stack_args { 48 } else { 0 };
+    let frame: u32 = base + 256; // 96B GPRs + 160B Q6..Q15 (+ 48B outgoing stack args)
+    a.sub_imm(true, SP, SP, frame, false);
+    a.stp64(FP, LR, SP, base as i32);
+    a.stp64(3, 4, SP, (base + 16) as i32);      // rbx, rsp
+    a.stp64(5, 6, SP, (base + 32) as i32);      // rbp, rsi
+    a.stp64(7, 12, SP, (base + 48) as i32);     // rdi, r12
+    a.stp64(13, 14, SP, (base + 64) as i32);    // r13, r14
+    a.str_uimm(15, SP, base + 80, 8);           // r15
+    for q in 6u32..=15 {
+        a.str_q_uimm(q, SP, base + 96 + (q - 6) * 16);
+    }
+
+    // Shuffle Win64 (rcx=x1, rdx=x2, r8=x8, r9=x9) -> AAPCS64 (x0..x3). Float args v0..v3 match!
+    a.mov_reg(true, 0, 1);
+    a.mov_reg(true, 1, 2);
+    a.mov_reg(true, 2, 8);
+    a.mov_reg(true, 3, 9);
+    if with_stack_args {
+        // Copy guest stack args 8..13 ([rsp+0x48..0x70]) -> native [sp+0..48], then args 4..7 -> x4..x7.
+        a.ldp64(10, 11, RSP_REG, 0x48);
+        a.stp64(10, 11, SP, 0);
+        a.ldp64(10, 11, RSP_REG, 0x58);
+        a.stp64(10, 11, SP, 16);
+        a.ldp64(10, 11, RSP_REG, 0x68);
+        a.stp64(10, 11, SP, 32);
+        a.ldp64(5, 6, RSP_REG, 0x30);
+        a.ldr_uimm(7, RSP_REG, 0x40, 8);
+        a.ldr_uimm(4, RSP_REG, 0x28, 8); // overwrites x4 (RSP_REG) last!
+    }
+
+    a.ldr_lit64(RA_REG, host_fn as u64);
+    a.blr(RA_REG); // return value lands directly in x0 (RAX) and/or v0 (XMM0)
+
+    for q in 6u32..=15 {
+        a.ldr_q_uimm(q, SP, base + 96 + (q - 6) * 16);
+    }
+    a.ldr_uimm(15, SP, base + 80, 8);
+    a.ldp64(13, 14, SP, (base + 64) as i32);
+    a.ldp64(7, 12, SP, (base + 48) as i32);
+    a.ldp64(5, 6, SP, (base + 32) as i32);
+    a.ldp64(3, 4, SP, (base + 16) as i32);
+    a.ldp64(FP, LR, SP, base as i32);
+    a.add_imm(true, SP, SP, frame, false);
+
+    a.ldr64_post(RA_REG, RSP_REG, 8);
+    a.movz(false, RC_REG, SE_OK as u16, 0);
+    a.ret();
+    a.finish()
+}
+
 /// Per-import Dynarec-ABI (`tags = 0`) zero-spill native SysV wrapper stub.
 /// Supports up to 8 integer/pointer args (`x0..x7`) AND 8 float/double args (`v0..v7`),
 /// returning in `x0` (RAX) and/or `v0` (XMM0) with ZERO `SeCpu` spills!
