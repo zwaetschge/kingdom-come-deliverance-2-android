@@ -11,7 +11,7 @@ MODE="lazy"
 GAMEDIR=""
 AOT_CAPS="${KCD2_AOT_CAPS:-0}"
 AOT_TSO="${KCD2_AOT_TSO:-1}"
-VERSION="${KCD2_VERSION:-0.3.1}"
+VERSION="${KCD2_VERSION:-0.3.2}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

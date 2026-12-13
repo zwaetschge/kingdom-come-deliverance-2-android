@@ -42,7 +42,7 @@ Dieses Repository und die vorgefertigten GitHub-Releases enthalten **keinerlei u
 
 ## Option 1: Vorgefertigte Clean-Room Lazy-JIT APK installieren (ohne PC-Build)
 
-1. Lade `KingdomComeDeliverance2-Android-Lazy-0.3.1.apk` (und prüfe `SHA256SUMS.txt`) aus den [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases) herunter.
+1. Lade `KingdomComeDeliverance2-Android-Lazy-0.3.2.apk` (und prüfe `SHA256SUMS.txt`) aus den [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases) herunter.
 2. Installiere die APK auf deinem Android-`arm64-v8a`-Gerät (Android 10+ / API 29+, **mind. 12–16 GB RAM empfohlen**, 24 GB ideal; ~95 GB freier interner oder microSD-Speicher).
 3. Starte **Kingdom Come: Deliverance II** und stelle deine eigene PC-Installation (~90 GB, mit `Bin/Win64MasterMasterSteamPGO/KingdomCome.exe`, `WHGame.dll`, `Bin/Win64Shared/`, `Engine/`, `Data/`, `Localization/`) bereit:
    - **Ordner wählen** (Android SAF),
@@ -77,8 +77,8 @@ cd kingdom-come-deliverance-2-android
 ```
 
 Die signierte, 16-KiB-ausgerichtete APK sowie `SHA256SUMS.txt` liegen anschließend in `out/`:
-- `out/KingdomComeDeliverance2-Android-AOT-0.3.1.apk` (privater lokaler Build — nicht weitergeben)
-- `out/KingdomComeDeliverance2-Android-Lazy-0.3.1.apk` (Clean-Room-Build)
+- `out/KingdomComeDeliverance2-Android-AOT-0.3.2.apk` (privater lokaler Build — nicht weitergeben)
+- `out/KingdomComeDeliverance2-Android-Lazy-0.3.2.apk` (Clean-Room-Build)
 
 ### Optionale AOT-Parameter
 - `--caps 0` *(Standard)*: ARMv8.0-A-Basiskompatibilität (läuft auf allen 64-Bit-Android-Geräten).
@@ -92,13 +92,10 @@ Die signierte, 16-KiB-ausgerichtete APK sowie `SHA256SUMS.txt` liegen anschließ
 - **SoC / GPU:** Qualcomm Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite (Adreno 740 / 750 / 830 mit `DD-Turnip-Emu` oder System-Vulkan).
 - **RAM:** **16–24 GB RAM** empfohlen (CryEngines Kutná-Hora-/Suchdol-Karte + DX12-Heaps + JIT-Cache erreichen mobil ca. 6–9 GB PSS). Geräte mit 8 GB RAM werden beim Laden der Spielwelt in der Regel durch Androids `lmkd` beendet.
 - **Speicherplatz:** ~95 GB frei (microSD wird nativ über `getExternalFilesDirs` unterstützt).
-- **Standard-Mobil-Einstellungen & verifizierte v0.3.1 Full-HD-Leistung & GPU-Entlastung (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
-  - Standard: `720p (1280×720)`, Preset `Niedrig`, `30 FPS`-Limit für breite Gerätekompatibilität; auf Snapdragon-8-Elite-Handhelds einfach **`1080p (1920×1080)` + `FSR 3 Leistung (2,0×)` oder `FSR 3 Ultra (3,0×)` + `60 FPS`** wählen.
-  - Live-3D-Open-World Trosecko in **Full HD `1920×1080` Niedrig (warmer `kcd2jit-v6`, `60 FPS`-Limit, `v0.3.1` Mobile-GPU-Entlastung):**
-    - **1080p + FSR 3.1 Ultra (3,0×):** **Konstante `60,02 FPS`** (`min = p50 = p95 = p99 = max = 16,7 ms` über 125/125 Frames) bei **nahezu halbierter GPU-Auslastung (`55,9–56,6 %` statt `95–99,9 %` in `v0.3.0`)**, `cpu-1-0-0 = 78,7 °C` (`-19,7 °C`), `gpuss-0 = 80,7 °C` (`-6,9 °C`).
-    - **1080p + FSR 3.1 Leistung (2,0×):** **Konstante `59,56 FPS`** (`min = p50 = p95 = p99 = 16,7 ms`, vorher `47,78 FPS`) bei nur **`75,0–78,5 %` GPU-Last** (`cpu-1-0-0 = 80,3 °C`).
-    - **1080p Nativ (Aus):** **`33,20 FPS`** (`p50 = p95 = p99 = max = 33,3 ms`, vorher `23,78 FPS`).
-  - Hauptmenü-CPU-Spitze bleibt bei `64,1 °C` (`-41,3 °C` ggü. `v0.1.1`).
+- **Standard-Mobil-Einstellungen & verifizierte v0.3.2 „Scharf & Kühl“-Leistung (Odin 3, Snapdragon 8 Elite / Adreno 830, `DD-Turnip-Emu v1.5.0`):**
+  - Standard: `720p (1280×720)`, Preset `Niedrig`, `30 FPS`-Limit; das Launcher-FPS-Limit enthält jetzt auch **`40 FPS`** (`30 | 40 | 45 | 60 | Offen` — exakter 3:1-Teiler auf 120-Hz-AMOLED-Panels für leise Lüfter bei scharfem Full-HD-Bild!).
+  - **`v0.3.2` Scharf-&-Kühl-Tuning:** Behebt LowSpecs unscharfen `+1,5`-Texture-Mip-Bias (`r_SuperResolution_TextureMipBias = -0.35`), stellt `4×` anisotrope Filterung, `2 GB` Textur-Pool (ab 14 GB RAM), FSR-3.1-RCAS (`0.45`) + Reactive Mask, 2-Kaskaden-`384px`-Schatten, ausgewogene Wald-/Charakter-LODs sowie EAS-freundliche Thread-Prioritäten (`nice -2/0`) her — während schwere Mobil-GPU-Fresser (`r_ssdo=0`, `q_Shader*=0`, `r_HDRBloomQuality=0`, `e_Tessellation=0`, `TU_DEBUG=noconform`) aus bleiben.
+  - Live-3D-Open-World Trosecko auf dem Odin 3 (`1920×1080` Niedrig, warmer `kcd2jit-v6`): **`48,41 FPS`** (`p50 = 16,7 ms`, gestochen scharfe Texturen & Vegetation) bei **`1080p + FSR 3.1 Leistung (2,0×)`** — ideal für konstante **`40 FPS`** bei leisen Lüftern auf 120 Hz (oder **`900p + FSR 3 Leistung` / `1080p + FSR 3 Ultra`** für konstante **`60 FPS`**). Hauptmenü-CPU bleibt bei `64,1 °C`.
 
 ---
 

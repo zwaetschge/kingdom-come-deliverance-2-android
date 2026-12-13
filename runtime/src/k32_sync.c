@@ -1732,9 +1732,11 @@ static void GetCurrentProcess_(CPU *c) { RET((uint64_t)-1); }
 static void GetCurrentProcessId_(CPU *c) { RET(0x100); }
 static int win_prio_to_nice(int p)
 {
-    if (p >= 15) return -16; /* THREAD_PRIORITY_TIME_CRITICAL (audio) */
-    if (p >= 2)  return -10; /* THREAD_PRIORITY_HIGHEST */
-    if (p >= 1)  return -6;  /* THREAD_PRIORITY_ABOVE_NORMAL */
+    /* Keep Android EAS/WALT scheduler from pinning Prime/Gold cores to max turbo voltage
+     * (nice -10/-6 triggers aggressive thermal/fan boost on Snapdragon 8 Elite handhelds). */
+    if (p >= 15) return -8;  /* THREAD_PRIORITY_TIME_CRITICAL (audio) */
+    if (p >= 2)  return -2;  /* THREAD_PRIORITY_HIGHEST (Main / RenderThread) */
+    if (p >= 1)  return 0;   /* THREAD_PRIORITY_ABOVE_NORMAL (JobWorkers — stay EAS-efficient) */
     if (p == 0)  return 0;   /* THREAD_PRIORITY_NORMAL */
     if (p >= -1) return 4;   /* THREAD_PRIORITY_BELOW_NORMAL */
     return 10;               /* THREAD_PRIORITY_LOWEST / IDLE */

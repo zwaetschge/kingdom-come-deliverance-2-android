@@ -36,7 +36,7 @@ public class Launcher extends Activity {
     static final String PREF_GYRO_SENS = "gyro_sens";
 
     private static final int[] RES_CHOICES = { 960, 1066, 1280, 1600, 1920, 0 };
-    private static final int[] FPS_CHOICES = { 30, 45, 60, 0 };
+    private static final int[] FPS_CHOICES = { 30, 40, 45, 60, 0 };
     private static final float[] GYRO_SENS_CHOICES = { 0.5f, 1.0f, 1.5f, 2.0f };
 
     private TextView status;

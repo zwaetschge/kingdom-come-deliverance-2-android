@@ -392,7 +392,7 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
     struct sysinfo si;
     uint64_t ram_mb = (sysinfo(&si) == 0) ? ((uint64_t)si.totalram * si.mem_unit) >> 20 : 8192;
     int spec = (preset <= 0) ? 1 : (preset >= 2 ? 3 : 2);
-    int tex_pool = (ram_mb >= 14000) ? (spec >= 3 ? 3072 : (spec == 2 ? 2048 : 1024))
+    int tex_pool = (ram_mb >= 14000) ? (spec >= 3 ? 3072 : 2048)
                  : (ram_mb >= 10000) ? (spec >= 2 ? 1536 : 1024)
                  : 512;
 
@@ -427,41 +427,44 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
             /* Official AMD FidelityFX Super Resolution 3.1 (loaded from Bin/Win64Shared/
              * amd_fidelityfx_loader_dx12.dll + amd_fidelityfx_upscaler_dx12.dll):
              * 0=Quality (1.5x), 1=Balanced (1.7x), 2=Performance (2.0x), 3=Ultra Performance (3.0x).
-             * On Low preset skip the extra reactive-mask & full-res RCAS sharpening compute passes
-             * to cut mobile Adreno GPU load and thermals significantly. */
+             * Keep reactive mask + RCAS sharpening + crisp texture mip bias (-0.25) so FSR 3.1
+             * delivers genuinely sharp foliage, rock, armor & ground detail instead of soft blur. */
             int qm = (upscaler == 1) ? 0 : (upscaler == 2 ? 1 : (upscaler == 3 ? 2 : 3));
             fprintf(f,
                 "r_SuperResolution_Mode = 1\n"
                 "r_SuperResolution_AMD_FSR_QualityMode = %d\n"
-                "r_SuperResolution_AMD_FSR_ReactiveMask_Mode = %d\n"
-                "r_SuperResolution_Sharpness = %s\n",
-                qm, preset <= 0 ? 0 : 1, preset <= 0 ? "0" : "0.3");
+                "r_SuperResolution_AMD_FSR_ReactiveMask_Mode = 1\n"
+                "r_SuperResolution_Sharpness = 0.45\n"
+                "r_SuperResolution_TextureMipBias = -0.35\n",
+                qm);
         } else {
             fprintf(f, "r_SuperResolution_Mode = 0\n");
         }
         if (preset <= 0) {
-            /* Performance (Low): mobile tile-GPU relief built on Warhorse's official LowSpec +
-             * Battle.cfg [1] + Xbox Series S CVars: single-cascade 256px sun shadow (no terrain
-             * cast, cheaper PCF, cascade reprojection), trimmed SVOGI cones while preserving
-             * warm 1-bounce diffuse & 3PL dialogue fill lighting, disabled tessellation, early
-             * HLOD/LOD switching, reduced GMEM tile resolves, 1x anisotropy, HUD3D caching,
-             * and no extra RCAS/reactive FSR compute passes.
+            /* Performance (Low) — Sharp & Cool mobile tune:
+             * Keeps every high-impact, low-cost visual upgrade (crisp PC textures via mip bias -0.35,
+             * 4x anisotropic filtering, 2 GB texture pool on 16+ GB RAM, FSR 3.1 reactive mask +
+             * RCAS 0.45 sharpening, 2-cascade 384px sun shadows out to 40m, warm 1-bounce SVOGI +
+             * 3PL dialogue fill light, and clean balanced forest/rock/character LODs) while disabling
+             * the heavy mobile GPU hogs (r_ssdo, Medium shader permutations, HDR bloom pyramid,
+             * multi-tap jittered PCF, volumetric clouds/fog shadows, SSR, water reflections, DOF,
+             * tessellation, cloth sim, and mid-pass GMEM tile resolves).
              * NOTE: keep e_svoVoxelPoolResolution, r_VolumetricFogTex*, e_svoTI_NumberOfBounces=1,
              * and r_DeferredShading3PL=3 at safe values to avoid HDR NaN bloom or dark faces. */
             fprintf(f,
-                /* Shadows: 1 tight 20m cascade, 256px sun map, no terrain shadow cast, cheaper PCF */
-                "e_GsmLodsNum = 1\n"
-                "e_GsmSizesWH = 20\n"
+                /* Shadows: 2 clean cascades out to 40m, 384px sun map, fast non-jittered PCF */
+                "e_GsmLodsNum = 2\n"
+                "e_GsmSizesWH = 4,40\n"
                 "e_GsmCastFromTerrain = 0\n"
-                "e_ShadowsMaxTexResSunWH = 256\n"
-                "e_ShadowsMaxTexRes = 128\n"
-                "e_ShadowsPoolSize = 256\n"
-                "e_ShadowsCastViewDistRatio = 0.22\n"
+                "e_ShadowsMaxTexResSunWH = 384\n"
+                "e_ShadowsMaxTexRes = 192\n"
+                "e_ShadowsPoolSize = 384\n"
+                "e_ShadowsCastViewDistRatio = 0.32\n"
                 "e_ShadowsCastViewDistRatioLights = 0.02\n"
-                "e_ShadowsUpdateViewDistRatio = 25\n"
+                "e_ShadowsUpdateViewDistRatio = 35\n"
                 "e_ShadowsCacheUpdate = 0\n"
-                "r_ShadowPoolBudgetPerFrameWH = 64\n"
-                "r_ShadowPoolMaxFrames = 15\n"
+                "r_ShadowPoolBudgetPerFrameWH = 100\n"
+                "r_ShadowPoolMaxFrames = 14\n"
                 "r_ShadowCastingLightsBudgetWH = 2\n"
                 "r_ShadowCastingLightsMaxCount = 4\n"
                 "r_ShadowsPCFiltering = 0\n"
@@ -469,20 +472,20 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
                 "r_ShadowCascadesReprojectionWH = 1\n"
                 "r_ShadowsScreenSpace = 0\n"
                 "r_FogShadowsWater = 0\n"
-                /* SVOGI: shorter/wider cones & 30 reflect voxels — light on GPU while keeping warm GI */
+                /* SVOGI: warm 1-bounce diffuse GI with trimmed cone length & single streaming thread */
                 "e_svoTI_LowSpecMode = 3\n"
                 "e_svoTI_NumberOfBounces = 1\n"
-                "e_svoTI_Reflect_Vox_Max = 30\n"
-                "e_svoTI_ConeMaxLength = 10\n"
+                "e_svoTI_Reflect_Vox_Max = 40\n"
+                "e_svoTI_ConeMaxLength = 12\n"
                 "e_svoTI_DiffuseConeWidth = 14\n"
                 "e_svoTI_RsmConeMaxLength = 2\n"
                 "e_svoTI_NumStreamingThreads = 1\n"
-                "e_svoTI_GsmCascadeLod = 0\n"
+                "e_svoTI_GsmCascadeLod = 1\n"
                 "e_svoTI_UpdateGeometry = 0\n"
                 "e_svoTI_VoxelizationPostpone = 1\n"
                 "e_svoTI_ObjectsLod = 2\n"
-                "e_svoTI_ObjectsMaxViewDistanceScale = 0.4\n"
-                /* Volumetrics, reflections, post-process, deferred extras, GMEM resolves & bandwidth */
+                "e_svoTI_ObjectsMaxViewDistanceScale = 0.45\n"
+                /* Crisp textures (4x AF + mip bias -0.35) + fast Low shader permutations (no SSDO/bloom) */
                 "r_VolumetricClouds = 0\n"
                 "r_VolumetricFogSample = 0\n"
                 "r_VolumetricFogShadow = 0\n"
@@ -506,42 +509,45 @@ static void seed_kcd2_config(const char *userdir, int sw, int sh)
                 "r_TranspDepthFixup = 0\n"
                 "r_PostProcessHUD3DCache = 2\n"
                 "r_RefractionPartialResolveMaxResolveCountWH = 2\n"
-                "r_TexMaxAnisotropy = 1\n"
-                "r_TexMinAnisotropy = 1\n"
+                "r_TexMaxAnisotropy = 4\n"
+                "r_TexMinAnisotropy = 4\n"
                 "r_EnvTexUpdateInterval = 0.25\n"
                 "e_SkyUpdateRate = 0.25\n"
                 "r_EnableNvidiaAftermath = 0\n"
                 "r_EnableNvidiaAftermathShaderDumps = 0\n"
-                "e_ParticlesMaxScreenFill = 32\n"
-                "e_ParticlesMinDrawPixels = 3\n"
+                "e_ParticlesMaxScreenFill = 40\n"
+                "e_ParticlesMinDrawPixels = 2.5\n"
                 "r_ParticlesHalfRes = 1\n"
-                "wh_e_ParticlesViewDistMul = 0.6\n"
-                "q_ShaderPostProcess = 0\n"
-                "q_ShaderHDR = 0\n"
-                "q_ShaderShadow = 0\n"
+                "wh_e_ParticlesViewDistMul = 0.7\n"
+                "q_ShaderGeneral = 0\n"
+                "q_ShaderMetal = 0\n"
+                "q_ShaderTerrain = 0\n"
                 "q_ShaderVegetation = 0\n"
+                "q_ShaderHDR = 0\n"
+                "q_ShaderPostProcess = 0\n"
+                "q_ShaderShadow = 0\n"
                 "q_ShaderWater = 0\n"
-                /* Geometry, tessellation, forest vegetation & grass LODs (Warhorse Battle.cfg [1]) */
+                /* Balanced forest, rock & character LODs (crisp detail without clay pop-in) */
                 "e_Tessellation = 0\n"
-                "e_DecalsLifeTimeScale = 0.3\n"
-                "e_LodRatio = 5\n"
-                "e_LodFaceAreaTargetSize = 0.03\n"
-                "e_LodFaceAreaTargetSizeVegetationWH = 0.018\n"
-                "e_LodFaceAreaTargetSizeCharacterWH = 0.0035\n"
-                "wh_e_HLodVegetationSwitchingDistances = 8000 700 350 100\n"
-                "wh_e_HLodClusterSwitchingDistanceMin = 35\n"
-                "wh_e_HLodClusterSwitchingDistanceMultiplier = 0.25\n"
-                "e_ViewDistRatio = 32\n"
-                "e_ViewDistRatioDetail = 15\n"
-                "e_ViewDistRatioVegetation = 36\n"
-                "e_VegetationMinSize = 1.0\n"
-                "e_MergedMeshesLodRatio = 4\n"
-                "e_MergedMeshesViewDistRatio = 20\n"
-                "e_MergedMeshesInstanceDist = 2\n"
-                "e_MergedMeshesPool = 3072\n"
-                "e_VegetationUseTerrainColorDistance = 50\n"
-                "e_TerrainDetailMaterialsViewDistZ = 18\n"
-                "e_TerrainDetailMaterialsViewDistXY = 10\n"
+                "e_DecalsLifeTimeScale = 0.5\n"
+                "e_LodRatio = 10\n"
+                "e_LodFaceAreaTargetSize = 0.015\n"
+                "e_LodFaceAreaTargetSizeVegetationWH = 0.010\n"
+                "e_LodFaceAreaTargetSizeCharacterWH = 0.0025\n"
+                "wh_e_HLodVegetationSwitchingDistances = 8000 1000 600 200\n"
+                "wh_e_HLodClusterSwitchingDistanceMin = 50\n"
+                "wh_e_HLodClusterSwitchingDistanceMultiplier = 0.30\n"
+                "e_ViewDistRatio = 48\n"
+                "e_ViewDistRatioDetail = 24\n"
+                "e_ViewDistRatioVegetation = 58\n"
+                "e_VegetationMinSize = 0.6\n"
+                "e_MergedMeshesLodRatio = 8\n"
+                "e_MergedMeshesViewDistRatio = 35\n"
+                "e_MergedMeshesInstanceDist = 3\n"
+                "e_MergedMeshesPool = 5120\n"
+                "e_VegetationUseTerrainColorDistance = 75\n"
+                "e_TerrainDetailMaterialsViewDistZ = 28\n"
+                "e_TerrainDetailMaterialsViewDistXY = 14\n"
                 "e_TerrainUsePROsWH = 0\n"
                 "ca_ClothBypassSimulation = 1\n");
             if (upscaler <= 0) {
