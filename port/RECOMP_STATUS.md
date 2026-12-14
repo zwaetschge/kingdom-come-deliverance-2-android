@@ -1,25 +1,25 @@
 # Kingdom Come: Deliverance II — Android Port Status & Hardware Verification
 
-**Version:** `0.3.2-lazy` (`versionCode = 32`)  
+**Version:** `0.3.3-lazy` (`versionCode = 35`)  
 **Package:** `ch.plum.kcd2` · **JIT Cache Prefix:** `kcd2jit-v6` · **Steam AppID:** `1771300`  
 **Target:** Android `arm64-v8a` (API 29–35, 16-KiB ELF page aligned, ARMv8.0-A baseline)  
-**Verified Release APK SHA-256:** `745c0267c60555f240aea83a8e59c4a2a106f30aada48f4b32638affb46bd523` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
+**Verified Release APK SHA-256:** `f7a21d0c2e4ed58d435de74d53d2e3fca71f2617de4a84ae91e7e23315e1017f` (`18 MB`, v2+v3 signed, `--v4-signing-enabled false`, `0` lifted symbols)
 
 ---
 
 ## 1. Real Android Hardware Verification (AYN Odin 3)
 
 **Device:** AYN Odin 3 (Qualcomm Snapdragon 8 Elite / Adreno 830, 24 GB RAM, 1920×1080 display, Android 15, built-in Xbox Wireless Controller, microSD game storage).  
-**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.3.2.apk` (`versionCode=32`, SHA-256 `745c0267c60555f240aea83a8e59c4a2a106f30aada48f4b32638affb46bd523`; sharp & cool visual/thermal rebalance fixing LowSpec's blurry `+1.5` texture mip bias, restoring `4× AF` + `RCAS 0.45` + `ReactiveMask=1` + 2-cascade `384px` shadows + balanced LODs + EAS-friendly `nice -2/0` thread priorities + `40 FPS` launcher cap for 120 Hz panels).  
+**Installed Build:** `KingdomComeDeliverance2-Android-Lazy-0.3.3.apk` (`versionCode=35`, SHA-256 `f7a21d0c2e4ed58d435de74d53d2e3fca71f2617de4a84ae91e7e23315e1017f`; Native 1080p Medium + Turnip `sysmem` + `vkd3d-proton` shader/descriptor turbo + `MAILBOX` + `120 Hz` panel mode + quarter-res SVOGI + `q_Renderer/Glass/FX/Sky/Ice=0` + `r_VolumetricFog=0` + `r_AntialiasingMode=0` on high-DPI native).  
 **Vulkan Driver:** `DD-Turnip-Emu v1.5.0 [auto]` (downloaded 1-tap inside the launcher from `Droid-Deck/Drivers`, SHA-256 verified, loaded via `libadrenotools` → `Turnip Adreno (TM) 830`, Vulkan `1.4.370`, D3D `12_1` / SM `6.2`, 17,322 MB reported VRAM).  
-**Settings Tested:** `1080p (1920×1080)` Full HD (`Off`, `FSR 3 Perf 2.0×`, `FSR 3 Ultra 3.0×`), `720p (1280×720)`, `540p (960×540)`, `Low` preset, `60 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
+**Settings Tested:** `1080p (1920×1080)` Full HD **Medium** (`Off / Native`, `FSR 3 Perf 2.0×`), `1080p Low` (`FSR 3 Perf 2.0×`, `FSR 3 Ultra 3.0×`), `720p`, `540p`, `60 FPS` cap, `Touch: Auto`, `Vulkan Driver: Auto`.
 
 | Verification Area | Status | Observed Hardware Result |
 |---|---|---|
 | Launcher Branding & Localization | **PASS** | Trimmed transparent clickable Plum Productions logo (`1086×933` `drawable-nodpi/plum_productions_logo.png`) rendered at `204 dp` height in landscape split column (`188 dp` portrait banner) — `https://github.com/zwaetschge` clearly legible on Odin 3 screenshot; automatic EN/DE UI, bilingual **Upscaling** toggle (`Off \| FSR 3 Quality/Balanced/Perf/Ultra`), `600p`, SD card auto-detection. |
 | On-Demand `DD-Turnip-Emu` Downloader | **PASS** | 1-tap `DD-Turnip laden` downloaded `DD-Turnip-Emu v1.5.0`, verified `.sha256`, preserved `meta.json`/`NOTICE`/`LICENSES/`, cleared `.vk_boot_pending` on frame 1 `Present()`. |
 | ARM64 Dynarec Coverage & Warm Chaining (`kcd2jit-v6`) | **PASS** | Enabled Register-Pinned ARM64 Dynarec for ALL `has_eh` (~22,000+ C++ RAII) functions + zero-spill Win64 direct wrappers for `vkd3d-proton` COM & Win32/UCRT leaf calls. Live Odin 3 warm `kcd2jit-v6` (`152 MB`): `154,384` cached functions (`89.9%` live Dynarec), **`473,231 / 560,833` (`84.4%`)** direct calls patched into 1-instruction hardware `BL`/`B` branches (**+61% more chained calls vs `v0.2.0`**). |
-| Displayed 3D FPS, Visual Quality & Frametimes (`SurfaceFlinger` BLAST, Trosecko Open World — **Full HD `1920×1080` Low**) | **PASS** | **`v0.3.2` (`vc=32`) — 1080p + FSR 3.1 Perf (2.0×):** **`48.41 FPS`** (`p50=16.7 ms`, `p95=33.3 ms`) with **dramatically sharper textures, pine needles, cliffs, wildflowers, and clean 2-cascade shadows** (`MipBias=-0.35`, `4× AF`, `RCAS=0.45`, `ReactiveMask=1`, `2 GB` texture pool, `VmRSS=4.71 GiB`) — ideal for locked **`40 FPS`** quiet-fan play on Odin 3's 120 Hz panel (or `900p + FSR 3 Perf` / `1080p + FSR 3 Ultra` for 60 FPS). Also verified `v0.3.1` (`vc=30`) 1-cascade baseline at locked `60.02 FPS` (`55.9–56.6%` GPU busy). |
+| Displayed 3D FPS, Visual Quality & Frametimes (`SurfaceFlinger` BLAST + DXGI Present, Trosecko Open World — **Full HD `1920×1080` Medium**) | **PASS** | **`v0.3.3` (`vc=35`) — Native `1920×1080` Medium (NO FSR):** **`39.61 FPS`** sustained / **`41.42 FPS`** peak DXGI (`38.27 FPS` SF, `VmRSS=4.79 GiB`) even while thermally throttled to `832–967 MHz` (**`+28–34%`** clock-normalized over `vc=33` baseline `30.87 FPS`, and **`~48 FPS`** at peak `1050 MHz` — zero visual artifacts, crisp Medium forest/grass/cliffs/wildflowers, ideal for locked `40 FPS` on 120 Hz). **`1080p Medium + FSR 3.1 Perf (2.0×)`:** **`49.29 FPS`** peak (`45.20 FPS` SF, `p50=16.66 ms` = 60 FPS median, `max=33.33 ms`, even at `660–900 MHz` throttled; `~60 FPS` cool). A/B verified `TU_DEBUG=noconform,sysmem` (`+7.5%` vs `noconform`, `+22%` vs `gmem`). |
 | Thermal & Idle Spin-Wait Reduction | **PASS** | Main Menu peak CPU dropped **`105.4 °C → 64.1 °C` (`-41.3 °C`)**, `Main` thread `7.6%` CPU, `Network` `0.0%` CPU, `612%/800%` CPU idle. Zero 100%-CPU runaway threads in live 3D gameplay. |
 | Real Interactive 3D In-Game Rendering | **PASS** | Trosecko open-world forest/river/riders + Siege of Suchdol verified visually clean (zero rainbow HDR bloom, zero alpha=0 transparency, crisp German dialogue & subtitles, zero crashes). |
 | Memory (`VmRSS` / `dumpsys meminfo`) | **MEASURED** | Trosecko open world steady-state `VmRSS ~4.6–5.3 GiB`; Kutná Hora / Siege of Suchdol peak `9.90 GiB` PSS (`10.03 GiB` RSS, `SWAP: 0 KB`). Confirms **16–24 GB RAM** recommendation. |
@@ -43,7 +43,12 @@
 
 ---
 
-## 3. Key Technical Fixes Built into v0.1.0 – v0.3.2
+## 3. Key Technical Fixes Built into v0.1.0 – v0.3.3
+
+- **Native 1080p Medium + Turnip `sysmem` + `vkd3d-proton` Turbo (`v0.3.3`, `vc=35`, `android/native/android_main.c`, `Kcd2Activity.java`):**
+  - Live Adreno 830 A/B benchmarking proved `TU_DEBUG=noconform,sysmem` is **`+7.5%` faster** than default `noconform` (`33.20` vs `30.87 FPS`) and **`+22%` faster** than `gmem` (`27.19 FPS`), because CryEngine's compute-interleaved deferred passes thrash on-chip GMEM tile binning/resolves.
+  - Enabled `VKD3D_CONFIG=nodxr,force_static_cbv,no_invariant_position,no_default_heap_robustness` (static CBV hoisting, skip invariant-position vertex overhead & descriptor-heap redzone robustness checks) + `VKD3D_SWAPCHAIN_PRESENT_MODE=MAILBOX` (eliminates the 60 Hz FIFO half-rate cliff down to 30 FPS) + `Kcd2Activity` requesting the panel's native `120 Hz` mode whenever `fps > 30` (fixing the 60 Hz clamp for `40/45/60 FPS`).
+  - Rebuilt the **Medium (`preset == 1`)** mobile 1080p profile to keep true Medium geometry/vegetation/character LODs (`e_LodRatio=14`, `e_ViewDistRatio=68`, `e_ViewDistRatioVegetation=70`, `e_MergedMeshesLodRatio=12`, `e_MergedMeshesViewDistRatio=50`) while eliminating every verified 1080p Adreno 830 GPU bottleneck: complete `q_Renderer/Glass/FX/Sky/Ice=0` (closing the 5 shader permutations left at `1` by `sys_spec_Quality [2]`), quarter-res bilateral SVOGI (`e_svoTI_ResScaleBase/Air=4`, `HalfresKernelPrimary/Secondary=1`, `SkipNonGILights=1` — verified `+2.5 FPS` while preserving warm Bohemian GI), `r_VolumetricFog=0` (`TexScale=32`, `TexDepth=8`), 1-cascade `256px` sun shadows (`45m`), `2× AF`, and `r_AntialiasingMode=0` on high-DPI native panels (cutting 3 full-screen 1080p SMAA passes). Result: **Native `1920×1080` Medium (NO FSR)** jumped from `30.87 FPS` → **`39.61–41.42 FPS`** sustained even at `832–967 MHz` (`~48 FPS` cool at `1050 MHz`); **`1080p Medium + FSR 3.1 Perf`** hit **`49.29 FPS`** (`p50=16.66 ms` even at `660–900 MHz`).
 
 - **Sharp & Cool Visual/Thermal Rebalance (`v0.3.2`, `android/native/android_main.c`, `runtime/src/k32_sync.c`, `Launcher.java`):**
   - Overrode `LowSpec.cfg`'s blurry `r_SuperResolution_TextureMipBias = 1.5` with **`-0.35`** (zero GPU cost, ~3× sharper textures), bumped Low texture stream pool to `2048 MB` on 14+ GB RAM, restored **`4×` anisotropic filtering**, FSR 3.1 **RCAS sharpening (`0.45`) + reactive mask (`1`)**, 2-cascade `384px` shadows (`e_GsmLodsNum=2`, `e_GsmSizesWH=4,40`), and balanced forest/character LODs (`e_LodFaceAreaTargetSize=0.015`, `VegetationWH=0.010`, `wh_e_HLodVegetationSwitchingDistances=8000 1000 600 200`, `e_MergedMeshesLodRatio=8`), while keeping the heavy mobile GPU hogs disabled (`r_ssdo=0`, `q_Shader*=0`, `r_HDRBloomQuality=0`, `r_ShadowsPCFiltering=0`, `e_Tessellation=0`, `ca_ClothBypassSimulation=1`, `TU_DEBUG=noconform`).

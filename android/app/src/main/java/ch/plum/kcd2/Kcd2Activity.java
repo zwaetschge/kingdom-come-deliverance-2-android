@@ -171,17 +171,33 @@ public class Kcd2Activity extends SDLActivity implements SensorEventListener {
         nativeSetenv("KCD2_PRESET", String.valueOf(preset));
         nativeSetenv("KCD2_FPS", String.valueOf(fps));
         nativeSetenv("KCD2_UPSCALER", String.valueOf(upscaler));
-        if (fps > 0 && fps <= 60) {
+        if (fps > 0) {
+            /* Keep 60 Hz for 30 FPS (clean 2:1 cadence, lower display power). For 40/45/60 FPS,
+             * request the panel's highest refresh rate (e.g. 120 Hz on Odin 3) so 40 FPS locks to
+             * an exact 3:1 25.0 ms cadence and 40-59 FPS gameplay never suffers a 60 Hz FIFO cliff
+             * down to 30 FPS. */
+            float targetHz = (fps <= 30) ? 60f : 120f;
             try {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    android.view.Display disp = getWindowManager().getDefaultDisplay();
+                    android.view.Display.Mode[] modes = disp != null ? disp.getSupportedModes() : null;
+                    if (modes != null && modes.length > 0) {
+                        float maxHz = 60f;
+                        for (android.view.Display.Mode m : modes) {
+                            if (m.getRefreshRate() > maxHz) maxHz = m.getRefreshRate();
+                        }
+                        targetHz = (fps <= 30) ? 60f : maxHz;
+                    }
+                }
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
-                lp.preferredRefreshRate = 60f;
+                lp.preferredRefreshRate = targetHz;
                 getWindow().setAttributes(lp);
             } catch (Throwable ignored) { }
             if (Build.VERSION.SDK_INT >= 30 && mSurface != null) {
                 try {
                     Surface sf = mSurface.getHolder().getSurface();
                     if (sf != null && sf.isValid()) {
-                        sf.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                        sf.setFrameRate(targetHz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
                     }
                 } catch (Throwable ignored) { }
             }

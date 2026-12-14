@@ -42,7 +42,7 @@ An independent, 100% clean-room Android (`arm64-v8a`) compatibility runtime and 
 
 ## Option 1: Install Prebuilt Clean-Room Lazy-JIT APK (No PC Build Required)
 
-1. Download `KingdomComeDeliverance2-Android-Lazy-0.3.2.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
+1. Download `KingdomComeDeliverance2-Android-Lazy-0.3.3.apk` (and verify `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/zwaetschge/kingdom-come-deliverance-2-android/releases).
 2. Install the APK on your Android `arm64-v8a` device (Android 10+ / API 29+, **12 GB+ RAM strongly recommended**, 24 GB ideal; ~95 GB free internal or microSD storage).
 3. Open **Kingdom Come: Deliverance II** and supply your own PC installation (~90 GB, containing `Bin/Win64MasterMasterSteamPGO/KingdomCome.exe`, `WHGame.dll`, `Bin/Win64Shared/`, `Engine/`, `Data/`, `Localization/`):
    - **Choose Folder** (Android SAF folder picker),
@@ -77,8 +77,8 @@ cd kingdom-come-deliverance-2-android
 ```
 
 The signed, 16-KiB-aligned APK and `SHA256SUMS.txt` are written to `out/`:
-- `out/KingdomComeDeliverance2-Android-AOT-0.3.2.apk` (private local build — do not redistribute)
-- `out/KingdomComeDeliverance2-Android-Lazy-0.3.2.apk` (clean-room build)
+- `out/KingdomComeDeliverance2-Android-AOT-0.3.3.apk` (private local build — do not redistribute)
+- `out/KingdomComeDeliverance2-Android-Lazy-0.3.3.apk` (clean-room build)
 
 ### Optional AOT Tuning Flags
 - `--caps 0` *(default)*: Baseline ARMv8.0-A compatibility (works on all 64-bit Android devices).
